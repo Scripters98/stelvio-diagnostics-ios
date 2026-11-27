@@ -27,13 +27,14 @@
 | `ecm_inj_corr_1..4` | Correzioni iniettori cilindri 1–4 | ECM (`18DA10F1`) | `$22 3800..3803` | 2B sint BE | `raw * 0.01` | `mm³/ciclo` | **Stima ECU** | Prova rifiuto iniettori con burette + prova compressione |
 | `ecm_egr_target` | Valvola EGR obiettivo | ECM (`18DA10F1`) | `$22 189B` | 2B uint BE | `(raw - 32767) * 100 / 32767` | `%` | **Obiettivo comandato** | — |
 | `ecm_egr_measured` | Valvola EGR posizione rilevata | ECM (`18DA10F1`) | `$22 189C` | 2B uint BE | `(raw - 32767) * 100 / 32767` | `%` | Sensore posizione EGR | Ispezione meccanica battuta/tenuta valvola EGR |
-| `ecm_dpf_diff_pressure` | Pressione differenziale DPF | ECM (`18DA10F1`) | `$22 18E2` | 2B sint BE | `raw * 1.0` | `mbar` | Sensore ΔP scarico | Manometro differenziale esterno + ispezione condensa/tubi |
+| `ecm_dpf_diff_pressure` | Pressione differenziale DPF | ECM (`18DA10F1`) | `$22 18E2` | 2B uint BE | `raw - 32768` | `mbar` | Sensore ΔP scarico | Manometro differenziale esterno + ispezione condensa/tubi |
 | `ecm_dpf_clogging_pct` | Percentuale intasamento DPF | ECM (`18DA10F1`) | `$22 18E4` | 2B uint BE | `raw * 1000 / 65535` | `%` | **Stima ECU** | Dipende da ramo modello + ramo ΔP |
 | `ecm_dpf_soot_grams` | Fuliggine stimata DPF | ECM (`18DA10F1`) | `$22 18AA` | 12B multi-frame (`byte 0..1`) | `raw * 0.1` | `g` | **Stima ECU** | Peso/lavaggio fisico DPF a banco per massa ceneri |
 | `ecm_dpf_regen_progress` | Avanzamento rigenerazione DPF | ECM (`18DA10F1`) | `$22 380B` | 2B uint BE | `raw * 100 / 65535` | `%` | Stato ECU | — |
 | `ecm_dpf_km_since_regen` | Distanza da ultima rigenerazione | ECM (`18DA10F1`) | `$22 3807` | 3B uint BE | `raw * 0.1` | `km` | Contatore ECU | — |
 | `ecm_dpf_km_replacement` | Distanza da ultima sostituzione DPF | ECM (`18DA10F1`) | `$22 3806` | 2B uint BE | `raw * 10` | `km` | Contatore EEPROM | Se azzerato su DPF usato spiega falsi intasamenti |
 | `ecm_oil_pressure_switch` | Switch pressione olio | ECM (`18DA10F1`) | `$22 194D` | 1B uint | `raw` | `stato` | Switch binario olio | **Manometro meccanico obbligatorio** (no sensore lineare su E6b) |
+| `ecm_oil_degradation` | Vita residua olio motore stimata | ECM (`18DA10F1`) | `$22 3813` | 2B uint BE | `raw * 100 / 65535` | `%` | Stima ECU | Scadenzario e ultimo cambio registrato |
 | `ecm_oil_pump_stage` | Stadio pompa olio variabile | ECM (`18DA10F1`) | `$22 194F` | 1B uint | `raw` | `stadio` | Comando solenoide | Manometro meccanico olio a freddo e a 100 °C |
 
 ---
@@ -49,14 +50,18 @@
 | Boost Misurato (`22195A`) | `mbar` / `bar` | `mbar abs` (`bar rel` allineato) | `1000 mbar abs` / `0.00 bar rel` (`0x83E8`) | `± 2 mbar` (pressione barometrica letta da `221956`, evitando assunzione fissa `1000 mbar`) | `0.00 mbar` rispetto a `P_atm = 1000 mbar` | `~25–45 ms` |
 | Pressione Rail (`221947`) | `bar` | `bar` | `320.0 bar` (`0x1900`) | `± 0.05 bar` (`1 LSB`) | `0.00 bar` | `~25–45 ms` |
 | Correzione Iniettore 2 (`223801`) | `mm³/ciclo` | `mm³/ciclo` | `-0.35` (`0xFFDD`) | `± 0.01 mm³/ciclo` | `0.00 mm³/ciclo` | `~25–45 ms` |
-| ΔP DPF (`2218E2`) | `mbar` (`hPa`) | `mbar` | `13 mbar` KOEO (`0x000D`), `24 mbar` minimo (`0x0018`) | `± 1 mbar` (Int16 per gestire valori negativi `-1..-5 mbar`) | `0.0 mbar` (`custompids.csv` tronco a 1 byte `B` divergente sopra 127 mbar; corretto in app a 2B Int16) | `~25–45 ms` |
+| ΔP DPF (`2218E2`) | `mbar` (`hPa`) | `mbar` | `13 mbar` KOEO (`0x800D`, replay), `−3 mbar` (`0x7FFD`, test) | Risoluzione della codifica `1 mbar` | `3–22 mbar` ricalcolati da 16 risposte live G142 | `~87–180 ms` nel CSV live |
+
+Il firmware `10SW043727` descrive due byte di risposta per `18E2`. Il CSV live contiene valori da `0x8003` a `0x8016`. La conversione a 16 bit con offset è coerente con la formula riportata per lo stesso DID su una Giulietta. Il confronto simultaneo con uno strumento fisico resta da fare. [Riferimento Torque](https://torque-bhp.com/community/main-forum/alfa-romeo-giulietta-supercharging-pressure-pids/)
+
+Per `3813`, il fondo scala `0xFFFF` indica 100% di vita residua nel modello ECU. È coerente con le letture acquisite circa 6 km dopo l’ultimo cambio registrato e con il significato dell’indicatore descritto da AlfaOBD. [Manuale AlfaOBD](https://www.alfaobd.com/AlfaOBD_Android_Help.pdf)
 ---
 
 ## 3. Ottimizzazione BLE/ELM327 e Confronto Funzione-per-Funzione con AlfaOBD
 
 ### Ottimizzazioni Bus Implementate (`ELM327SessionDriver`)
 1. **Adaptive Timing ELM327 (`ATAT1` + `ATST32`)**: riduce il timeout massimo per frame a `200 ms` adattandosi dinamicamente alla latenza reale della vettura.
-2. **Frame-Count Hint `" 1"` (`ParameterDefinition.optimizedELMCommand`)**: aggiunto automaticamente su tutti i comandi fisici Single-Frame ISO-TP (`payload totale ≤ 7 byte`), azzerando l'attesa `ATST` dell'ELM327 e lasciando i multi-frame (`2218AA`, `221005`, `2240B1..40B4`, `22F190`) senza suffisso.
+2. **Frame-count hint `" 1"`**. Le letture a frame singolo possono usare il suffisso. Se la risposta è assente, incompleta o riferita a un altro identificativo, il driver ripete una sola volta la lettura senza suffisso. Nella stessa connessione le richieste successive di quell’identificativo usano il formato senza suffisso.
 3. **Raggruppamento per Header ECU & Deduplicazione Payload Multi-Segnale**: le richieste vengono raggruppate per `(canRequestHeader, canResponseHeader)` riducendo gli switch `ATSH/ATCRA`, e comandi condivisi come `BCM 221005` (4 segnali IBS) o `RFHUB 2240B1..40B4` (Pressione + Temperatura TPMS) trasmettono **1 sola query CAN** per estrarre tutti i canali selezionati.
 4. **Scheduler Prioritario a 3 Livelli (`Turbo Priorità AlfaOBD`)**: segnali dinamici ogni ciclo (`Fast`), semidinamici ogni 3 cicli (`Medium`), lenti ogni 10 cicli (`Slow`), più segnali derivati locali (`Potenza CV`, `Boost Relativo bar`) a **zero traffico CAN**.
 

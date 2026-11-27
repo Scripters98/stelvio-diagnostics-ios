@@ -144,6 +144,21 @@ public struct ParameterDefinition: Codable, Sendable, Equatable, Identifiable {
         "\(serviceHex)\(didOrPidHex)".uppercased()
     }
 
+    var requestService: UInt8? { UInt8(serviceHex, radix: 16) }
+
+    var positiveResponsePrefix: [UInt8]? {
+        switch requestService {
+        case 0x22:
+            guard let did = UInt16(didOrPidHex, radix: 16) else { return nil }
+            return [0x62, UInt8(did >> 8), UInt8(truncatingIfNeeded: did)]
+        case 0x01:
+            guard let pid = UInt8(didOrPidHex, radix: 16) else { return nil }
+            return [0x41, pid]
+        default:
+            return nil
+        }
+    }
+
     /// Vero se la risposta UDS/OBD rientra in un singolo frame CAN (≤ 7 byte totali incluso SID/DID) con indirizzo fisico unico.
     public var isSingleFrameISOTP: Bool {
         let upperSvc = serviceHex.uppercased()
@@ -166,7 +181,7 @@ public struct ParameterDefinition: Codable, Sendable, Equatable, Identifiable {
         }
         let fastIds: Set<String> = [
             "ecm_rpm", "obd_rpm_010c", "ecm_speed", "obd_speed_010d",
-            "ecm_boost_target", "ecm_boost_measured", "ecm_vgt_target", "ecm_vgt_measured",
+            "ecm_boost_target", "ecm_boost_measured", "ecm_baro_pressure", "ecm_vgt_target", "ecm_vgt_measured",
             "ecm_rail_target", "ecm_rail_measured", "ecm_maf_measured", "ecm_maf_target",
             "ecm_fuel_total", "ecm_fuel_req_total", "ecm_egr_target", "ecm_egr_measured",
             "ecm_dpf_diff_pressure", "ecm_throttle_1", "ecm_throttle_2",
@@ -251,6 +266,7 @@ public struct ParameterDefinition: Codable, Sendable, Equatable, Identifiable {
 public enum DecodingOutcome: Sendable, Equatable {
     case valid(value: Double, rawInt: Int, rawHex: String)
     case truncated(expectedBytes: Int, actualBytes: Int, rawHex: String)
+    case unexpectedResponse(requestHex: String, rawHex: String)
     case negativeResponse(serviceHex: String, nrcHex: String, descriptionIt: String)
     case sentinelUnavailable(rawInt: Int, rawHex: String)
     case outOfRange(value: Double, minValid: Double, maxValid: Double, rawHex: String)
@@ -260,8 +276,12 @@ public enum ParameterDecoder {
     /// Decodifica una risposta UDS ($62 DID ... / $41 PID ...) secondo la definizione del catalogo.
     public static func decode(payload: [UInt8], definition: ParameterDefinition) -> DecodingOutcome {
         let hexString = payload.map { String(format: "%02X", $0) }.joined(separator: " ")
+        let requiredSliceEnd = definition.byteOffset + definition.lengthBytes
+        guard let prefix = definition.positiveResponsePrefix, let service = definition.requestService else {
+            return .unexpectedResponse(requestHex: definition.requestHexCommand, rawHex: hexString)
+        }
 
-        if payload.count >= 3, payload[0] == 0x7F {
+        if payload.count >= 3, payload.starts(with: [0x7F, service]) {
             let sid = String(format: "%02X", payload[1])
             let nrc = payload[2]
             let nrcHex = String(format: "%02X", nrc)
@@ -272,27 +292,14 @@ public enum ParameterDecoder {
             )
         }
 
-        let headerLength: Int
-        if definition.serviceHex.uppercased() == "22" {
-            let expectedSid: UInt8 = 0x62
-            guard payload.count >= 3, payload[0] == expectedSid else {
-                return .truncated(expectedBytes: 3 + definition.byteOffset + definition.lengthBytes, actualBytes: payload.count, rawHex: hexString)
-            }
-            headerLength = 3
-        } else if definition.serviceHex.uppercased() == "01" {
-            let expectedSid: UInt8 = 0x41
-            guard payload.count >= 2, payload[0] == expectedSid else {
-                return .truncated(expectedBytes: 2 + definition.byteOffset + definition.lengthBytes, actualBytes: payload.count, rawHex: hexString)
-            }
-            headerLength = 2
-        } else {
-            headerLength = 2
+        if payload.count < prefix.count, prefix.starts(with: payload) {
+            return .truncated(expectedBytes: prefix.count + requiredSliceEnd, actualBytes: payload.count, rawHex: hexString)
+        }
+        guard payload.starts(with: prefix) else {
+            return .unexpectedResponse(requestHex: definition.requestHexCommand, rawHex: hexString)
         }
 
-        let dataBytes = Array(payload.dropFirst(headerLength))
-        let requiredSliceEnd = definition.byteOffset + definition.lengthBytes
-
-        // Tolleriamo eventuale risposta ridotta per DID 18E2 (se l'adattatore o una variante restituisce 1 byte al posto di 2 ma almeno i byte richiesti ci sono).
+        let dataBytes = Array(payload.dropFirst(prefix.count))
         guard dataBytes.count >= requiredSliceEnd else {
             return .truncated(expectedBytes: requiredSliceEnd, actualBytes: dataBytes.count, rawHex: hexString)
         }
@@ -350,12 +357,41 @@ public enum AppCalculatedEvaluator {
             return max(0.0, (torqueNm * rpm) / 9549.0 * 1.35962)
 
         case "calc_boost_rel_bar":
-            guard let boostAbs = valuesByParamId["ecm_boost_measured"] else {
+            guard let boostAbs = valuesByParamId["ecm_boost_measured"],
+                  let baro = valuesByParamId["ecm_baro_pressure"] else {
                 return nil
             }
-            let baro = valuesByParamId["ecm_baro_pressure"] ?? 1000.0
             return (boostAbs - baro) / 1000.0
 
+        default:
+            return nil
+        }
+    }
+
+    // I campioni arrivano in sequenza. Per la potenza usa il regime più vicino alla lettura della coppia.
+    static func evaluate(
+        definitionId: String,
+        samplesByParamId: [String: SamplePoint]
+    ) -> (value: Double, timestamp: Date)? {
+        switch definitionId {
+        case "calc_power_cv":
+            guard let torqueSample = samplesByParamId["tcm_torque_nm"], let torque = torqueSample.value else { return nil }
+            let rpmSample = ["ecm_rpm", "obd_rpm_010c"]
+                .compactMap { samplesByParamId[$0] }
+                .min { abs($0.timestamp.timeIntervalSince(torqueSample.timestamp)) < abs($1.timestamp.timeIntervalSince(torqueSample.timestamp)) }
+            guard let rpmSample, let rpm = rpmSample.value,
+                  abs(rpmSample.timestamp.timeIntervalSince(torqueSample.timestamp)) <= 2,
+                  let value = evaluate(definitionId: definitionId, valuesByParamId: ["tcm_torque_nm": torque, rpmSample.parameterId: rpm]) else {
+                return nil
+            }
+            return (value, torqueSample.timestamp)
+        case "calc_boost_rel_bar":
+            guard let map = samplesByParamId["ecm_boost_measured"], let pressure = map.value,
+                  let baro = samplesByParamId["ecm_baro_pressure"]?.value,
+                  let value = evaluate(definitionId: definitionId, valuesByParamId: ["ecm_boost_measured": pressure, "ecm_baro_pressure": baro]) else {
+                return nil
+            }
+            return (value, map.timestamp)
         default:
             return nil
         }

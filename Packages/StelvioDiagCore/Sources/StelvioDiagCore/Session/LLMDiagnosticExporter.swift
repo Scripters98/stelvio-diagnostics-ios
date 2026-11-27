@@ -3,6 +3,8 @@ import Foundation
 /// Esportatore ad alta densità informativa in formato standard `llms.txt` / `llms-ctx.md` e JSON strutturato
 /// per consentire a qualsiasi AI (ChatGPT, Claude, Gemini, LLM locali) di analizzare l'intera sessione senza allucinazioni fisiche.
 public enum LLMDiagnosticExporter {
+    private static let reviewedSamplesNote = "Campioni verificati sui byte salvati. Eventi e stime locali provengono dalla build di acquisizione."
+
     public struct AIJSONPayload: Codable, Sendable {
         public struct ParameterSummary: Codable, Sendable {
             public let id: String
@@ -29,6 +31,7 @@ public enum LLMDiagnosticExporter {
         public let redactedVIN: String
         public let adapterLabel: String
         public let firmwareConstraints: [String]
+        public let sampleReviewNote: String?
         public let busTiming: OBDBusTimingSnapshot?
         public let healthReport: VehicleHealthReport?
         public let ecuIdentities: [ECUIdentity]
@@ -52,7 +55,9 @@ public enum LLMDiagnosticExporter {
         let vinOut = redactPersonalData ? ReportExporter.redactVIN(session.vin) : session.vin
         let adapterOut = redactPersonalData ? "Adattatore OBD BLE (ID oscurato per privacy)" : session.adapterName
         let isoFmt = ISO8601DateFormatter()
-        let effectiveHealth = healthReport ?? session.healthReport
+        let samples = ReportExporter.samplesForExport(session: session, parametersById: parametersById)
+        let recoveredSession = samples != session.samples
+        let effectiveHealth = recoveredSession ? nil : healthReport ?? session.healthReport
 
         var out = """
         # Stelvio Diagnostica — Contesto Diagnostico AI (`llms.txt`)
@@ -124,8 +129,11 @@ public enum LLMDiagnosticExporter {
         }
 
         out += "\n## 7. Statistiche Parametri Campionati (`KOEO / Min / Media / P95 / Max / Ultimo`)\n"
-        let grouped = Dictionary(grouping: session.samples, by: \.parameterId)
-        let summaries = buildSummaries(grouped: grouped, parametersById: parametersById, engineOff: EngineOffSampling.values(in: session.samples))
+        if recoveredSession {
+            out += "- \(reviewedSamplesNote)\n\n"
+        }
+        let grouped = Dictionary(grouping: samples, by: \.parameterId)
+        let summaries = buildSummaries(grouped: grouped, parametersById: parametersById, engineOff: EngineOffSampling.values(in: samples))
         out += "| Parametro | ECU | Servizio | Natura | KOEO | Min | Media | P95 | Max | Ultimo | Unità |\n"
         out += "|---|---|---|---|---:|---:|---:|---:|---:|---:|---|\n"
         for s in summaries {
@@ -148,7 +156,7 @@ public enum LLMDiagnosticExporter {
             }
         }
 
-        let compactTS = buildCompactTimeSeriesCSV(samples: session.samples, maxRows: 120)
+        let compactTS = buildCompactTimeSeriesCSV(samples: samples, maxRows: 120)
         out += "\n## 9. Serie Temporale Compatta (`CSV`, fino a 120 punti chiave)\n```csv\n\(compactTS)```\n"
 
         out += """
@@ -170,8 +178,10 @@ public enum LLMDiagnosticExporter {
         healthReport: VehicleHealthReport? = nil,
         redactPersonalData: Bool = true
     ) -> String {
-        let grouped = Dictionary(grouping: session.samples, by: \.parameterId)
-        let summaries = buildSummaries(grouped: grouped, parametersById: parametersById, engineOff: EngineOffSampling.values(in: session.samples))
+        let samples = ReportExporter.samplesForExport(session: session, parametersById: parametersById)
+        let recoveredSession = samples != session.samples
+        let grouped = Dictionary(grouping: samples, by: \.parameterId)
+        let summaries = buildSummaries(grouped: grouped, parametersById: parametersById, engineOff: EngineOffSampling.values(in: samples))
         let payload = AIJSONPayload(
             schema: "stelvio.diag.llms-context.v1",
             exportedAtISO8601: ISO8601DateFormatter().string(from: Date()),
@@ -187,8 +197,9 @@ public enum LLMDiagnosticExporter {
                 "Nessun sensore pressione olio analogico in bar: solo switch 22194D e stadio solenoide 22194F",
                 "Boost 221959/22195A in mbar assoluti confrontati con barometrica 221956"
             ],
+            sampleReviewNote: recoveredSession ? reviewedSamplesNote : nil,
             busTiming: busTiming,
-            healthReport: healthReport ?? session.healthReport,
+            healthReport: recoveredSession ? nil : healthReport ?? session.healthReport,
             ecuIdentities: sanitizeIdentities(session.ecuIdentities, redact: redactPersonalData),
             dtcs: session.dtcs,
             imaRecords: session.imaRecords,
@@ -196,7 +207,7 @@ public enum LLMDiagnosticExporter {
             regenEvents: session.regenEventsLog,
             markers: session.markers,
             parameterSummaries: summaries,
-            timeSeriesCSVCompact: buildCompactTimeSeriesCSV(samples: session.samples, maxRows: 120)
+            timeSeriesCSVCompact: buildCompactTimeSeriesCSV(samples: samples, maxRows: 120)
         )
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]

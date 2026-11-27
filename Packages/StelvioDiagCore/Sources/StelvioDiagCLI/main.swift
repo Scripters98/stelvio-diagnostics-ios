@@ -114,14 +114,14 @@ struct StelvioDiagCLI {
             try check(abs(rpm - 850.0) < 0.01, "RPM 850 atteso")
         } else { try check(false, "Decodifica RPM fallita") }
 
-        if case .valid(let dpNeg, _, _) = ParameterDecoder.decode(payload: [0x62, 0x18, 0xE2, 0xFF, 0xFD], definition: byId["ecm_dpf_diff_pressure"]!) {
+        if case .valid(let dpNeg, _, _) = ParameterDecoder.decode(payload: [0x62, 0x18, 0xE2, 0x7F, 0xFD], definition: byId["ecm_dpf_diff_pressure"]!) {
             try check(abs(dpNeg - (-3.0)) < 0.01, "ΔP -3 mbar atteso")
         } else { try check(false, "Decodifica ΔP negativo fallita") }
 
         if case .valid(let inj2, _, _) = ParameterDecoder.decode(payload: [0x62, 0x38, 0x01, 0xFF, 0xDD], definition: byId["ecm_inj_corr_2"]!) {
             try check(abs(inj2 - (-0.35)) < 0.005, "Iniettore C2 -0.35 atteso")
         } else { try check(false, "Decodifica Iniettore 2 fallita") }
-        print("  [PASS] 1. Valori attesi su risposte note (RPM, ΔP Int16, Iniettore C2)")
+        print("  [PASS] 1. Valori attesi su risposte note (RPM, ΔP con offset, Iniettore C2)")
 
         // Test 2: ISO-TP multi-frame completo, troncato e multi-ECU
         let mfValid = ISOTPReassembler.parseRawELMResponse("18DAF110 10 0F 62 18 AA 00 64 00\r18DAF110 21 00 00 00 00 00 00 00\r18DAF110 22 00 00 00 AA AA AA AA>")

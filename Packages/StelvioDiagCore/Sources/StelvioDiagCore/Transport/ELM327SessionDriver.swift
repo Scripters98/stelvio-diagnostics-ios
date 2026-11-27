@@ -60,7 +60,6 @@ public actor ELM327SessionDriver {
     public private(set) var interpreterState: ELMInterpreterState = .uninitialized
     public private(set) var supportedStandardPIDs: Set<String> = []
     public private(set) var channelHealth: [String: ChannelHealth] = [:]
-    private var latestValuesCache: [String: Double] = [:]
 
     // Controllore adattivo bus lento (> 200 ms) + staggering round-robin
     private var requestedTimingProfile: OBDBusTimingProfile = .autoAdaptive
@@ -74,6 +73,7 @@ public actor ELM327SessionDriver {
     private var slowBusEscalations: Int = 0
     private var consecutiveSlowOrTimeoutCount: Int = 0
     private var frameCountHintSupported: Bool = true
+    private var requestsWithoutFrameCountHint: Set<String> = []
     private var mediumRoundRobinCursor: Int = 0
     private var slowRoundRobinCursor: Int = 0
 
@@ -315,16 +315,13 @@ public actor ELM327SessionDriver {
     }
 
     static func selectResponse(_ messages: [ReassembledISOTPMessage], for parameter: ParameterDefinition) -> ReassembledISOTPMessage? {
+        guard let prefix = parameter.positiveResponsePrefix, let service = parameter.requestService else { return nil }
         let candidates = messages.filter { $0.canSourceHeader == parameter.canResponseHeader }
-        let identifier = UInt16(parameter.didOrPidHex, radix: 16)
-        let service = UInt8(parameter.serviceHex, radix: 16)
-        guard let identifier, let service else { return nil }
-        let low = UInt8(truncatingIfNeeded: identifier)
-        let prefix: [UInt8] = service == 0x22
-            ? [0x62, UInt8(identifier >> 8), low]
-            : [service &+ 0x40, low]
-        return candidates.first { !$0.isTruncated && $0.payload.starts(with: prefix) }
-            ?? candidates.first { $0.payload.starts(with: prefix) || $0.payload.starts(with: [0x7F, service]) || $0.payload.isEmpty }
+        let minLength = prefix.count + parameter.byteOffset + parameter.lengthBytes
+        return candidates.first { !$0.isTruncated && $0.payload.count >= minLength && $0.payload.starts(with: prefix) }
+            ?? candidates.first { !$0.isTruncated && $0.payload.count >= 3 && $0.payload.starts(with: [0x7F, service]) }
+            ?? candidates.first { !$0.payload.isEmpty && ($0.payload.starts(with: prefix) || prefix.starts(with: $0.payload)) }
+            ?? candidates.first { $0.payload.isEmpty }
     }
 
     private func readASCIIUDS(did: String) async -> String? {
@@ -492,7 +489,7 @@ public actor ELM327SessionDriver {
         useFrameCountOptimization: Bool = true
     ) async -> [SamplePoint] {
         var samples: [SamplePoint] = []
-        let nowGlobal = Date()
+        var cycleSamples: [String: SamplePoint] = [:]
         let activeCount = totalChannelCount ?? params.count
 
         let calculatedParams = params.filter { $0.serviceHex.uppercased() == "CALC" }
@@ -559,22 +556,32 @@ public actor ELM327SessionDriver {
         for group in groups {
             let rep = group.representative
             let t0 = Date()
+            var receivedHex = ""
             do {
                 let expectedResp = rep.canResponseHeader.contains("*") ? nil : rep.canResponseHeader
                 try await setTargetHeaders(requestHeader: rep.canRequestHeader, responseHeader: expectedResp)
-                let useHint = useFrameCountOptimization && frameCountHintSupported
-                var wireCommand = useHint ? rep.optimizedELMCommand : rep.requestHexCommand
+                let useHint = useFrameCountOptimization && frameCountHintSupported && rep.isSingleFrameISOTP
+                    && !requestsWithoutFrameCountHint.contains(group.key)
+                let wireCommand = useHint ? rep.optimizedELMCommand : rep.requestHexCommand
                 var raw = try await transport.sendCommand(wireCommand, timeoutSec: currentHostTimeoutSec)
-                // Fallback automatico per cloni che rifiutano suffisso `" 1"` con `"?"`
-                if useHint && raw.trimmingCharacters(in: .whitespacesAndNewlines) == "?" {
-                    frameCountHintSupported = false
-                    wireCommand = rep.requestHexCommand
-                    raw = try await transport.sendCommand(wireCommand, timeoutSec: currentHostTimeoutSec)
+                var messages = ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: rep.canResponseHeader)
+                var selected = Self.selectResponse(messages, for: rep)
+                if let first = messages.first(where: { !$0.payload.isEmpty }) { receivedHex = first.payloadHex }
+                // Un frame spurio o incompleto può esaurire il conteggio richiesto prima della risposta corretta.
+                if useHint && Self.shouldRetryWithoutHint(selected, for: rep) {
+                    if selected?.errorReasonIt == "?" {
+                        frameCountHintSupported = false
+                    } else {
+                        requestsWithoutFrameCountHint.insert(group.key)
+                    }
+                    raw = try await transport.sendCommand(rep.requestHexCommand, timeoutSec: currentHostTimeoutSec)
+                    messages = ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: rep.canResponseHeader)
+                    selected = Self.selectResponse(messages, for: rep)
+                    if let first = messages.first(where: { !$0.payload.isEmpty }) { receivedHex = first.payloadHex }
                 }
-                let latencyMs = Date().timeIntervalSince(t0) * 1000.0
+                let receivedAt = Date()
+                let latencyMs = receivedAt.timeIntervalSince(t0) * 1000.0
                 await recordBusLatencyAndAdapt(latencyMs: latencyMs, hadTimeoutOrNoData: raw.uppercased().contains("NO DATA"))
-                let msgs = ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: rep.canResponseHeader)
-                let msg = Self.selectResponse(msgs, for: rep)
 
                 for param in group.members {
                     var health = channelHealth[param.id] ?? ChannelHealth(parameterId: param.id)
@@ -582,69 +589,29 @@ public actor ELM327SessionDriver {
                     health.totalRequests += 1
                     health.activeChannelCount = activeCount
 
-                    guard let msg else {
+                    let reading = Self.decodeResponse(selected, for: param, receivedHex: receivedHex)
+                    let sample = SamplePoint(
+                        parameterId: param.id, timestamp: receivedAt, elapsedSec: receivedAt.timeIntervalSince(sessionStart),
+                        value: reading.value, rawHex: reading.rawHex, latencyMs: latencyMs,
+                        freshness: reading.error.map { .missing(reasonIt: $0) } ?? .fresh
+                    )
+                    if let error = reading.error {
                         health.droppedSamples += 1
-                        health.lastErrorIt = "Nessuna risposta corrispondente alla richiesta"
-                        channelHealth[param.id] = health
-                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: Date().timeIntervalSince(sessionStart), value: nil, rawHex: msgs.first?.payloadHex ?? "", latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
-                        continue
-                    }
-
-                    if msg.isTruncated {
-                        health.droppedSamples += 1
-                        health.lastErrorIt = msg.errorReasonIt ?? "Risposta troncata"
-                        channelHealth[param.id] = health
-                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: Date().timeIntervalSince(sessionStart), value: nil, rawHex: msg.payloadHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
-                        continue
-                    }
-
-                    if let errReason = msg.errorReasonIt, msg.payload.isEmpty {
-                        health.droppedSamples += 1
-                        health.lastErrorIt = errReason
-                        channelHealth[param.id] = health
-                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: Date().timeIntervalSince(sessionStart), value: nil, rawHex: "", latencyMs: latencyMs, freshness: .missing(reasonIt: errReason)))
-                        continue
-                    }
-
-                    switch ParameterDecoder.decode(payload: msg.payload, definition: param) {
-                    case .valid(let val, _, let rawHex):
-                        let sampleDate = Date()
+                        health.lastErrorIt = error
+                    } else {
                         health.validResponses += 1
-                        health.lastSampleDate = sampleDate
+                        health.lastSampleDate = receivedAt
                         health.lastErrorIt = nil
                         health.recentLatenciesMs.append(latencyMs)
                         if health.recentLatenciesMs.count > 40 { health.recentLatenciesMs.removeFirst() }
-                        channelHealth[param.id] = health
-                        latestValuesCache[param.id] = val
-                        samples.append(SamplePoint(parameterId: param.id, timestamp: sampleDate, elapsedSec: sampleDate.timeIntervalSince(sessionStart), value: val, rawHex: rawHex, latencyMs: latencyMs, freshness: .fresh))
-
-                    case .truncated(let exp, let act, let rawHex):
-                        health.droppedSamples += 1
-                        health.lastErrorIt = "Payload troncato (\(act)B/\(exp)B)"
-                        channelHealth[param.id] = health
-                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: rawHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
-
-                    case .negativeResponse(_, let nrcHex, let desc):
-                        health.droppedSamples += 1
-                        health.lastErrorIt = "\(desc) [\(nrcHex)]"
-                        channelHealth[param.id] = health
-                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: msg.payloadHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
-
-                    case .sentinelUnavailable(_, let rawHex):
-                        health.droppedSamples += 1
-                        health.lastErrorIt = "Valore sentinella non disponibile"
-                        channelHealth[param.id] = health
-                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: rawHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
-
-                    case .outOfRange(let val, let minV, let maxV, let rawHex):
-                        health.droppedSamples += 1
-                        health.lastErrorIt = String(format: "Fuori intervallo (%.2f oltre %.0f..%.0f)", val, minV, maxV)
-                        channelHealth[param.id] = health
-                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: rawHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
+                        cycleSamples[param.id] = sample
                     }
+                    channelHealth[param.id] = health
+                    samples.append(sample)
                 }
             } catch {
-                let latMs = Date().timeIntervalSince(t0) * 1000.0
+                let failedAt = Date()
+                let latMs = failedAt.timeIntervalSince(t0) * 1000.0
                 if case TransportError.timeout = error {
                     await recordBusLatencyAndAdapt(latencyMs: latMs, hadTimeoutOrNoData: true)
                 }
@@ -656,7 +623,7 @@ public actor ELM327SessionDriver {
                     health.droppedSamples += 1
                     health.lastErrorIt = error.localizedDescription
                     channelHealth[param.id] = health
-                    samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: "", latencyMs: latMs, freshness: .missing(reasonIt: error.localizedDescription)))
+                    samples.append(SamplePoint(parameterId: param.id, timestamp: failedAt, elapsedSec: failedAt.timeIntervalSince(sessionStart), value: nil, rawHex: receivedHex, latencyMs: latMs, freshness: .missing(reasonIt: error.localizedDescription)))
                 }
             }
         }
@@ -667,22 +634,48 @@ public actor ELM327SessionDriver {
             if health.sessionStartDate == nil { health.sessionStartDate = sessionStart }
             health.totalRequests += 1
             health.activeChannelCount = activeCount
-            if let computed = AppCalculatedEvaluator.evaluate(definitionId: calcParam.id, valuesByParamId: latestValuesCache) {
-                let now = Date()
+            if let computed = AppCalculatedEvaluator.evaluate(definitionId: calcParam.id, samplesByParamId: cycleSamples) {
                 health.validResponses += 1
-                health.lastSampleDate = now
+                health.lastSampleDate = computed.timestamp
                 health.lastErrorIt = nil
-                channelHealth[calcParam.id] = health
-                latestValuesCache[calcParam.id] = computed
-                samples.append(SamplePoint(parameterId: calcParam.id, timestamp: now, elapsedSec: now.timeIntervalSince(sessionStart), value: computed, rawHex: "CALC", latencyMs: 0, freshness: .fresh))
+                samples.append(SamplePoint(parameterId: calcParam.id, timestamp: computed.timestamp, elapsedSec: computed.timestamp.timeIntervalSince(sessionStart), value: computed.value, rawHex: "CALC", latencyMs: 0, freshness: .fresh))
             } else {
                 health.droppedSamples += 1
-                health.lastErrorIt = "In attesa dei canali sorgente"
-                channelHealth[calcParam.id] = health
+                let error = "Valori sorgente mancanti o distanti nel tempo"
+                health.lastErrorIt = error
+                let now = Date()
+                samples.append(SamplePoint(parameterId: calcParam.id, timestamp: now, elapsedSec: now.timeIntervalSince(sessionStart), value: nil, rawHex: "", latencyMs: 0, freshness: .missing(reasonIt: error)))
             }
+            channelHealth[calcParam.id] = health
         }
 
         return samples
+    }
+
+    private static func shouldRetryWithoutHint(_ message: ReassembledISOTPMessage?, for parameter: ParameterDefinition) -> Bool {
+        guard let message else { return true }
+        if message.isTruncated || message.payload.isEmpty { return true }
+        guard let prefix = parameter.positiveResponsePrefix, message.payload.first == prefix.first else { return false }
+        return message.payload.count < prefix.count + parameter.byteOffset + parameter.lengthBytes
+    }
+
+    private static func decodeResponse(
+        _ message: ReassembledISOTPMessage?, for parameter: ParameterDefinition, receivedHex: String
+    ) -> (value: Double?, rawHex: String, error: String?) {
+        guard let message else {
+            return (nil, receivedHex, "Nessuna risposta corrispondente a \(parameter.requestHexCommand)")
+        }
+        if message.isTruncated { return (nil, message.payloadHex, message.errorReasonIt ?? "Risposta troncata") }
+        if let error = message.errorReasonIt, message.payload.isEmpty { return (nil, receivedHex, error) }
+        switch ParameterDecoder.decode(payload: message.payload, definition: parameter) {
+        case .valid(let value, _, let hex): return (value, hex, nil)
+        case .truncated(let expected, let actual, let hex): return (nil, hex, "Payload troncato (\(actual)B/\(expected)B)")
+        case .unexpectedResponse(let request, let hex): return (nil, hex, "Risposta inattesa per \(request)")
+        case .negativeResponse(_, let nrc, let description): return (nil, message.payloadHex, "\(description) [\(nrc)]")
+        case .sentinelUnavailable(_, let hex): return (nil, hex, "Valore sentinella non disponibile")
+        case .outOfRange(let value, let min, let max, let hex):
+            return (nil, hex, String(format: "Fuori intervallo (%.2f oltre %.0f..%.0f)", value, min, max))
+        }
     }
 
     /// Invia un comando UDS/OBD esadecimale arbitrario impostando gli header CAN 29-bit target e riassemblando i frame ISO-TP.

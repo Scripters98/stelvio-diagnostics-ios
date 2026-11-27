@@ -16,7 +16,7 @@ enum TelemetryPreset: String, CaseIterable, Identifiable {
         switch self {
         case .defaultStelvio:
             return [
-                "ecm_rpm", "ecm_coolant_temp", "ecm_voltage_internal",
+                "ecm_rpm", "obd_rpm_010c", "ecm_coolant_temp", "ecm_voltage_internal",
                 "ecm_boost_target", "ecm_boost_measured", "ecm_baro_pressure",
                 "ecm_rail_target", "ecm_rail_measured", "ecm_dpf_diff_pressure",
                 "ecm_dpf_clogging_pct", "ecm_dpf_soot_grams",
@@ -24,7 +24,7 @@ enum TelemetryPreset: String, CaseIterable, Identifiable {
             ]
         case .dpfRegen:
             return [
-                "ecm_rpm", "ecm_coolant_temp", "ecm_dpf_diff_pressure",
+                "ecm_rpm", "obd_rpm_010c", "ecm_coolant_temp", "ecm_dpf_diff_pressure",
                 "ecm_dpf_clogging_pct", "ecm_dpf_soot_grams", "ecm_dpf_regen_progress",
                 "ecm_dpf_temp_up", "ecm_dpf_temp_down", "ecm_egt_turbo_in",
                 "ecm_dpf_km_since_regen", "ecm_dpf_km_replacement", "ecm_dpf_flow_res_regens",
@@ -55,7 +55,7 @@ enum TelemetryPreset: String, CaseIterable, Identifiable {
             ]
         case .transmissionIbsTpms:
             return [
-                "ecm_rpm", "ecm_speed", "ecm_gear",
+                "ecm_rpm", "obd_rpm_010c", "ecm_speed", "obd_speed_010d", "ecm_gear",
                 "tcm_gearbox_oil_temp", "tcm_torque_nm", "tcm_dna_mode", "calc_power_cv",
                 "bcm_voltage_module", "bcm_voltage_ibs", "bcm_soc_ibs", "bcm_current_ibs", "bcm_temp_ibs",
                 "tpms_press_fl", "tpms_temp_fl", "tpms_press_fr", "tpms_press_rl", "tpms_press_rr"
@@ -556,7 +556,7 @@ final class AppViewModel: ObservableObject {
                 pollCycleIndex += 1
                 for s in batch {
                     if s.value != nil && s.freshness == .fresh { recentHealthSamples[s.parameterId] = s }
-                latestSamples[s.parameterId] = s
+                    latestSamples[s.parameterId] = s
                     if isRecording {
                         sampleHistory.append(s)
                     }

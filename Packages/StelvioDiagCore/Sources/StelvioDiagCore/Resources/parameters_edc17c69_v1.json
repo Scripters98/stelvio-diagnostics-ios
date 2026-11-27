@@ -1095,14 +1095,14 @@
       "byteOffset": 0,
       "lengthBytes": 2,
       "endianness": "big",
-      "isSigned": true,
+      "isSigned": false,
       "scale": 1.0,
-      "offset": 0.0,
+      "offset": -32768.0,
       "unit": "mbar",
       "minValid": -50.0,
       "maxValid": 950.0,
       "invalidRawSentinels": [
-        32767
+        65535
       ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
@@ -1113,11 +1113,11 @@
       ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 (len=2B) + Exh_pTransfPPFltDiff_CUR",
-        "sectionOrPage": "DID 0x18E2 Int16 mbar (compatibile con B per 0..127 mbar)",
+        "sectionOrPage": "DID 0x18E2 (2B BE): (A*256+B)-32768 mbar",
         "version": "10SW043727",
         "date": "2026-11-27",
         "applicability": "Stelvio 2.2 JTDm EDC17C69",
-        "testResult": "Verificato lunghezza 2B in tabella binaria + replay"
+        "testResult": "Lunghezza nel firmware. Codifica riscontrata in 16 risposte live su G142 (8003–8016: 3–22 mbar)."
       }
     },
     {
@@ -1496,8 +1496,8 @@
     },
     {
       "id": "ecm_oil_degradation",
-      "nameIt": "Degrado olio motore",
-      "shortNameIt": "Degr. Olio",
+      "nameIt": "Vita residua olio motore stimata",
+      "shortNameIt": "Vita Olio",
       "categoryIt": "Olio & Lubrificazione",
       "ecu": "ECM",
       "canRequestHeader": "18DA10F1",
@@ -1509,7 +1509,7 @@
       "lengthBytes": 2,
       "endianness": "big",
       "isSigned": false,
-      "scale": 0.001525902,
+      "scale": 0.0015259021896696422,
       "offset": 0.0,
       "unit": "%",
       "minValid": 0.0,
@@ -1523,12 +1523,12 @@
         "stelvio-949-22jtdm-210-e6b-g142"
       ],
       "sourceReference": {
-        "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
-        "sectionOrPage": "DID 0x3813 (len=2B) / *100/65535",
+        "sourceName": "Tabella UDS $22 EDC17C69 + manuale AlfaOBD",
+        "sectionOrPage": "DID 0x3813 (2B): raw * 100 / 65535. 100% = stima a fondo scala dopo il reset olio.",
         "version": "10SW043727",
         "date": "2026-11-27",
         "applicability": "Stelvio 2.2 JTDm EDC17C69",
-        "testResult": "Verificato in tabella binaria + replay"
+        "testResult": "Risposta live FFFF (100%) a circa 6 km dall’ultimo cambio registrato nella ECU."
       }
     },
     {
@@ -2720,7 +2720,7 @@
       "offset": 0.0,
       "unit": "marcia",
       "minValid": 0.0,
-      "maxValid": 15.0,
+      "maxValid": 8.0,
       "invalidRawSentinels": [],
       "signalKind": "statusCounter",
       "verificationLevel": "verifiedBinaryAndSource",
@@ -2730,11 +2730,11 @@
       ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
-        "sectionOrPage": "DID 0x192D (len=1B, sess=0x01)",
+        "sectionOrPage": "DID 0x192D (1B). Marce avanti 1–8; i codici oltre 8 sono conservati nel frame grezzo.",
         "version": "10SW043727",
         "date": "2026-11-27",
         "applicability": "Stelvio 2.2 JTDm EDC17C69",
-        "testResult": "Verificato in tabella binaria + replay"
+        "testResult": "Il codice 0x0A osservato a bassa velocità resta da classificare."
       }
     },
     {
@@ -3802,7 +3802,7 @@
       ],
       "sourceReference": {
         "sourceName": "Calcolo locale StelvioDiag",
-        "sectionOrPage": "Coppia_AT8(221018) * RPM(221000) / 9549 * 1.35962",
+        "sectionOrPage": "Coppia AT8 (221018) * regime ECM (221000) o OBD (010C) / 9549 * 1.35962, con scarto massimo di 2 s",
         "version": "1.1",
         "date": "2026-11-27",
         "applicability": "Stelvio 2.2 JTDm AT8",

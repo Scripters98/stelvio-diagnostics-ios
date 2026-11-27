@@ -9,10 +9,79 @@ final class StelvioDiagCoreTests: XCTestCase {
         let correct = ISOTPReassembler.parseRawELMResponse("62 38 35 01")
         XCTAssertNil(ELM327SessionDriver.selectResponse(wrong, for: counter))
         XCTAssertEqual(ELM327SessionDriver.selectResponse(wrong + correct, for: counter)?.payload, [0x62, 0x38, 0x35, 1])
+        let progress = try XCTUnwrap(catalog.parameter(id: "ecm_dpf_regen_progress"))
+        let wrongProgress = ISOTPReassembler.parseHexBytes("62 18 AA 01 52")
+        guard case .unexpectedResponse = ParameterDecoder.decode(payload: wrongProgress, definition: progress) else {
+            return XCTFail("La risposta 18AA non deve essere decodificata come progresso 380B.")
+        }
         var monitor = DPFRegenMonitor()
         for progress in [0.52, 0.52, 0, 0] {
             XCTAssertNil(monitor.update(values: ["ecm_dpf_regen_progress": progress, "ecm_dpf_temp_up": 69]).event)
         }
+    }
+
+    func testOldRecordingRecoversPressureAndExportsFailedReads() throws {
+        let catalog = try CatalogLoader.loadBundledCatalog()
+        let definitions = Dictionary(uniqueKeysWithValues: catalog.parameters.map { ($0.id, $0) })
+        func sample(_ t: Double, _ id: String, _ hex: String, _ value: Double?, _ freshness: SampleFreshness) -> SamplePoint {
+            SamplePoint(parameterId: id, elapsedSec: t, value: value, rawHex: hex, latencyMs: 90, freshness: freshness)
+        }
+        let session = RecordedSession(
+            titleIt: "G142", isExampleReplay: false, vehicleModel: "Stelvio", variantId: "stelvio-949-22jtdm-210-e6b-g142",
+            vin: "", adapterName: "", ecuIdentities: [], dtcs: [], samples: [
+                sample(19.708, "ecm_dpf_diff_pressure", "62 18 E2 80 04", nil, .missing(reasonIt: "Fuori intervallo")),
+                sample(26.233, "ecm_dpf_regen_progress", "62 18 AA 01 52", 0.5158, .fresh),
+                sample(189.209, "ecm_dpf_diff_pressure", "62 18 E2 80 16", nil, .missing(reasonIt: "Fuori intervallo")),
+                sample(195, "ecm_dpf_diff_pressure", "62 18 E2 80 04", nil, .missing(reasonIt: "Troncata, sequenza incompleta")),
+                sample(209.804, "ecm_gear", "62 19 2D 0A", 10, .fresh)
+            ]
+        )
+        let reviewed = ReportExporter.samplesForExport(session: session, parametersById: definitions)
+        XCTAssertEqual(reviewed.map(\.value), [4, nil, 22, nil, nil])
+        XCTAssertEqual(reviewed.map(\.rawHex), session.samples.map(\.rawHex))
+        XCTAssertEqual(reviewed.map(\.id), session.samples.map(\.id))
+        let csv = ReportExporter.exportCSV(session: session, parametersById: definitions)
+        XCTAssertTrue(csv.contains("4.0000,mbar,62 18 E2 80 04,90.0,LIVE,Ricalcolato dai byte salvati"))
+        XCTAssertTrue(csv.contains("\"Troncata, sequenza incompleta\""))
+        XCTAssertTrue(csv.contains("MANCANTE,Risposta salvata per un identificativo diverso da 22380B"))
+        let json = LLMDiagnosticExporter.exportStructuredAIJSON(session: session, parametersById: definitions)
+        let report = try JSONDecoder().decode(LLMDiagnosticExporter.AIJSONPayload.self, from: Data(json.utf8))
+        XCTAssertEqual(report.parameterSummaries.first { $0.id == "ecm_dpf_diff_pressure" }?.sampleCount, 2)
+        XCTAssertEqual(report.parameterSummaries.first { $0.id == "ecm_dpf_regen_progress" }?.sampleCount, 0)
+    }
+
+    func testPollingRetriesWrongDIDWithoutFrameCountHint() async throws {
+        let catalog = try CatalogLoader.loadBundledCatalog()
+        let dp = try XCTUnwrap(catalog.parameter(id: "ecm_dpf_diff_pressure"))
+        let transport = ReplayTransport(template: catalog.replaySessions[0], faultRules: [
+            .rawOverride(prefix: "2218E2 1", rawText: "18DAF110 04 62 18 A5 00>"),
+            .rawOverride(prefix: "2218E2", rawText: "18 DA F1 10 05 62 18 E2 80 04>")
+        ])
+        _ = try await transport.connect(adapterId: "REPLAY")
+        let driver = ELM327SessionDriver(transport: transport)
+        let first = await driver.pollParameters([dp], sessionStart: Date())
+        let second = await driver.pollParameters([dp], sessionStart: Date())
+        XCTAssertEqual(first.first?.value, 4)
+        XCTAssertEqual(second.first?.value, 4)
+        let commands = await transport.sentCommandsHistory.filter { $0.hasPrefix("2218E2") }
+        XCTAssertEqual(commands, ["2218E2 1", "2218E2", "2218E2"])
+    }
+
+    func testCalculatedPowerPairsTorqueWithTheNearestRPM() throws {
+        let start = Date()
+        func sample(_ id: String, _ time: Double, _ value: Double) -> SamplePoint {
+            SamplePoint(parameterId: id, timestamp: start.addingTimeInterval(time), elapsedSec: time,
+                        value: value, rawHex: "", latencyMs: 0, freshness: .fresh)
+        }
+        let torque = sample("tcm_torque_nm", 163.575, 70)
+        let olderRPM = sample("ecm_rpm", 126.074, 1836.5)
+        let nearbyRPM = sample("obd_rpm_010c", 162.314, 1691)
+        let sources = [torque.parameterId: torque, olderRPM.parameterId: olderRPM, nearbyRPM.parameterId: nearbyRPM]
+        let estimate = try XCTUnwrap(AppCalculatedEvaluator.evaluate(definitionId: "calc_power_cv", samplesByParamId: sources))
+        XCTAssertEqual(estimate.value, 70.0 * 1691.0 / 9549.0 * 1.35962, accuracy: 0.0001)
+        XCTAssertNil(AppCalculatedEvaluator.evaluate(definitionId: "calc_power_cv",
+                                                       samplesByParamId: [torque.parameterId: torque, olderRPM.parameterId: olderRPM]))
+        XCTAssertNil(AppCalculatedEvaluator.evaluate(definitionId: "calc_boost_rel_bar", valuesByParamId: ["ecm_boost_measured": 1100]))
     }
 
     func test01_CatalogLoadsAndSeparatesCandidates() throws {
@@ -48,8 +117,8 @@ final class StelvioDiagCoreTests: XCTestCase {
         guard case .valid(let ect, _, _) = ectOutcome else { return XCTFail("ECT decode fallita") }
         XCTAssertEqual(ect, 84.0, accuracy: 0.05)
 
-        // DPF Diff Pressure negativo -3 mbar (0xFFFD Int16) e positivo 24 mbar (0x0018)
-        let dpfNeg = ParameterDecoder.decode(payload: [0x62, 0x18, 0xE2, 0xFF, 0xFD], definition: byId["ecm_dpf_diff_pressure"]!)
+        // ΔP DPF: 0x7FFD = 32765 − 32768 = −3 mbar.
+        let dpfNeg = ParameterDecoder.decode(payload: [0x62, 0x18, 0xE2, 0x7F, 0xFD], definition: byId["ecm_dpf_diff_pressure"]!)
         guard case .valid(let negVal, _, _) = dpfNeg else { return XCTFail("DPF neg fallita") }
         XCTAssertEqual(negVal, -3.0, accuracy: 0.01)
 

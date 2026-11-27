@@ -143,23 +143,80 @@ public enum ReportExporter {
         return String(trimmed.prefix(6)) + String(repeating: "*", count: trimmed.count - 6)
     }
 
+    static func samplesForExport(
+        session: RecordedSession, parametersById: [String: ParameterDefinition]
+    ) -> [SamplePoint] {
+        guard !session.isExampleReplay else { return session.samples }
+        return session.samples.map { sample in
+            guard let definition = parametersById[sample.parameterId],
+                  let prefix = definition.positiveResponsePrefix,
+                  !sample.rawHex.isEmpty else { return sample }
+
+            let payload = ISOTPReassembler.parseHexBytes(sample.rawHex)
+            let value: Double?
+            let freshness: SampleFreshness
+            if sample.value != nil {
+                if !payload.starts(with: prefix) {
+                    freshness = .missing(reasonIt: "Risposta salvata per un identificativo diverso da \(definition.requestHexCommand)")
+                } else if sample.parameterId == "ecm_gear",
+                          case .outOfRange = ParameterDecoder.decode(payload: payload, definition: definition) {
+                    freshness = .missing(reasonIt: "Codice cambio fuori dall’intervallo delle marce decodificate")
+                } else {
+                    return sample
+                }
+                value = nil
+            } else {
+                // Le vecchie build hanno conservato i due byte di 18E2 anche dopo lo scarto per intervallo.
+                guard session.variantId == "stelvio-949-22jtdm-210-e6b-g142",
+                      sample.parameterId == "ecm_dpf_diff_pressure",
+                      case .missing(let reason) = sample.freshness, reason.hasPrefix("Fuori intervallo"),
+                      payload.count == prefix.count + definition.expectedByteCount,
+                      case .valid(let pressure, _, _) = ParameterDecoder.decode(payload: payload, definition: definition) else {
+                    return sample
+                }
+                value = pressure
+                freshness = .fresh
+            }
+            return SamplePoint(
+                id: sample.id, parameterId: sample.parameterId, timestamp: sample.timestamp, elapsedSec: sample.elapsedSec,
+                value: value, rawHex: sample.rawHex, latencyMs: sample.latencyMs, freshness: freshness
+            )
+        }
+    }
+
     public static func exportCSV(session: RecordedSession, parametersById: [String: ParameterDefinition], redactPersonalData: Bool = true) -> String {
         var lines: [String] = []
         let vinStr = redactPersonalData ? redactVIN(session.vin) : session.vin
         lines.append("# Stelvio Diagnostica CSV;Sessione=\(session.titleIt);EsempioReplay=\(session.isExampleReplay);VIN=\(vinStr)")
-        lines.append("elapsed_sec,parameter_id,parameter_name_it,ecu,signal_kind,value,unit,raw_hex,latency_ms,freshness")
+        lines.append("elapsed_sec,parameter_id,parameter_name_it,ecu,signal_kind,value,unit,raw_hex,latency_ms,freshness,note")
 
-        for s in session.samples.sorted(by: { $0.elapsedSec < $1.elapsedSec }) {
+        let reviewed = samplesForExport(session: session, parametersById: parametersById)
+        let revisedRecording = reviewed != session.samples
+        for (s, original) in zip(reviewed, session.samples).sorted(by: { $0.0.elapsedSec < $1.0.elapsedSec }) {
             let p = parametersById[s.parameterId]
-            let name = (p?.nameIt ?? s.parameterId).replacingOccurrences(of: ",", with: " ")
-            let ecu = p?.ecu ?? "ECM"
-            let kind = p?.signalKind.labelIt ?? "-"
-            let unit = p?.unit ?? ""
-            let valStr = s.value.map { String(format: "%.4f", $0) } ?? ""
-            let fresh = s.freshness.badgeTextIt
-            lines.append(String(format: "%.3f,%@,%@,%@,%@,%@,%@,%@,%.1f,%@", s.elapsedSec, s.parameterId, name, ecu, kind, valStr, unit, s.rawHex, s.latencyMs, fresh))
+            let note: String
+            if case .missing(let reason) = s.freshness {
+                note = reason
+            } else if original.value == nil && s.value != nil {
+                note = "Ricalcolato dai byte salvati"
+            } else if revisedRecording && p?.signalKind == .appCalculated {
+                note = "Stima della build di acquisizione"
+            } else {
+                note = ""
+            }
+            let fields = [
+                String(format: "%.3f", s.elapsedSec), s.parameterId, p?.nameIt ?? s.parameterId,
+                p?.ecu ?? "ECM", p?.signalKind.labelIt ?? "-", s.value.map { String(format: "%.4f", $0) } ?? "",
+                p?.unit ?? "", s.rawHex, String(format: "%.1f", s.latencyMs), s.freshness.badgeTextIt, note
+            ]
+            lines.append(fields.map(csvField).joined(separator: ","))
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    private static func csvField(_ field: String) -> String {
+        guard field.contains(where: { $0 == "," || $0 == "\"" || $0.isNewline }) else { return field }
+        return "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 
     public static func exportMarkdownReport(session: RecordedSession, parametersById: [String: ParameterDefinition], redactPersonalData: Bool = true) -> String {

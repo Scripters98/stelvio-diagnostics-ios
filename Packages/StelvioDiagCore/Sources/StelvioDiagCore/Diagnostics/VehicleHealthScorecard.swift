@@ -51,18 +51,19 @@ public enum VehicleHealthEvaluator {
 
         // 1. DPF & Sensore ΔP
         let dpKoeo = koeoValues["ecm_dpf_diff_pressure"]
+        let dpLive = latestValues["ecm_dpf_diff_pressure"]
         let soot = latestValues["ecm_dpf_soot_grams"]
         let clog = latestValues["ecm_dpf_clogging_pct"]
         let meanDist = latestValues["ecm_dpf_mean_distance"]
         let dpfDTCs = dtcs.filter { ["P244A", "P244B", "P2463", "P2002", "P14D1", "P2452", "P2453"].contains($0.code) }
-        if dpKoeo != nil || soot != nil || clog != nil || !dpfDTCs.isEmpty {
+        if dpKoeo != nil || dpLive != nil || soot != nil || clog != nil || !dpfDTCs.isEmpty {
             var penalty = 0
             var note = "Parametri DPF coerenti."
             var st: SubsystemHealthStatus = .optimal
             if (dpKoeo ?? 0) > 3.0 {
                 penalty += 20
                 st = .warning
-                note = String(format: "Offset ΔP KOEO anomalo (%.0f mbar > 2 mbar).", dpKoeo ?? 0)
+                note = String(format: "Offset ΔP KOEO anomalo (%.0f mbar > 3 mbar).", dpKoeo ?? 0)
             }
             if (meanDist ?? 999) < 120 {
                 penalty += 15
@@ -80,7 +81,7 @@ public enum VehicleHealthEvaluator {
                 status: st,
                 scoreImpact: penalty,
                 summaryIt: note,
-                measuredDetailIt: "Fuliggine: \(soot.map { String(format: "%.1fg", $0) } ?? "-") · Intas: \(clog.map { String(format: "%.0f%%", $0) } ?? "-") · ΔP KOEO: \(dpKoeo.map { String(format: "%.0fmbar", $0) } ?? "-")"
+                measuredDetailIt: "Fuliggine: \(soot.map { String(format: "%.1fg", $0) } ?? "-") · Intas: \(clog.map { String(format: "%.0f%%", $0) } ?? "-") · ΔP live: \(dpLive.map { String(format: "%.0fmbar", $0) } ?? "-") · ΔP KOEO: \(dpKoeo.map { String(format: "%.0fmbar", $0) } ?? "-")"
             ))
         } else {
             items.append(SubsystemHealthItem(id: "health_dpf", nameIt: "DPF & Sensore ΔP", status: .unavailable, scoreImpact: 0, summaryIt: "In attesa lettura DPF.", measuredDetailIt: "-"))
@@ -90,7 +91,7 @@ public enum VehicleHealthEvaluator {
         let vEcm = latestValues["ecm_voltage_internal"]
         let vIbs = latestValues["bcm_voltage_ibs"]
         let soc = latestValues["bcm_soc_ibs"]
-        let rpm = latestValues["ecm_rpm"] ?? 0
+        let rpm = latestValues["ecm_rpm"] ?? latestValues["obd_rpm_010c"]
         if vEcm != nil || vIbs != nil || soc != nil {
             var penalty = 0
             var st: SubsystemHealthStatus = .optimal
@@ -105,7 +106,7 @@ public enum VehicleHealthEvaluator {
                 st = .warning
                 note = String(format: "SoC batteria basso (%.0f%%): rischio errori CAN/Start&Stop disattivato.", soc)
             }
-            if let vCheck = vEcm ?? vIbs {
+            if let vCheck = vEcm ?? vIbs, let rpm {
                 if rpm < 100 && vCheck < 12.1 {
                     penalty += 20
                     st = .critical
@@ -166,17 +167,17 @@ public enum VehicleHealthEvaluator {
 
         // 4. Termico, Termostato & Olio Motore
         let ect = latestValues["ecm_coolant_temp"]
-        let oilDeg = latestValues["ecm_oil_degradation"]
+        let oilLife = latestValues["ecm_oil_degradation"]
         let oilSw = latestValues["ecm_oil_pressure_switch"]
         let oilDTCs = dtcs.filter { ["P0520", "P0521", "P0524", "P06DA"].contains($0.code) }
-        if ect != nil || oilDeg != nil || !oilDTCs.isEmpty {
+        if ect != nil || oilLife != nil || !oilDTCs.isEmpty {
             var penalty = 0
             var st: SubsystemHealthStatus = .optimal
-            var note = "Gestione termica e degrado olio regolari."
-            if let oilDeg, oilDeg > 85 {
+            var note = "Valutazione basata sui dati di temperatura e manutenzione disponibili."
+            if let oilLife, oilLife < 15 {
                 penalty += 15
                 st = .warning
-                note = String(format: "Degrado olio elevato (%.0f%%): programmare tagliando.", oilDeg)
+                note = String(format: "Vita residua olio stimata al %.0f%%. Controllare lo scadenzario del tagliando.", oilLife)
             }
             if !oilDTCs.isEmpty {
                 penalty += 35
@@ -189,7 +190,7 @@ public enum VehicleHealthEvaluator {
                 status: st,
                 scoreImpact: penalty,
                 summaryIt: note,
-                measuredDetailIt: "ECT: \(ect.map { String(format: "%.1f°C", $0) } ?? "-") · Degr. Olio: \(oilDeg.map { String(format: "%.0f%%", $0) } ?? "-") · Switch: \(oilSw.map { String(format: "%.0f", $0) } ?? "-")"
+                measuredDetailIt: "ECT: \(ect.map { String(format: "%.1f°C", $0) } ?? "-") · Vita olio: \(oilLife.map { String(format: "%.0f%%", $0) } ?? "-") · Switch: \(oilSw.map { String(format: "%.0f", $0) } ?? "-")"
             ))
         } else {
             items.append(SubsystemHealthItem(id: "health_oil_therm", nameIt: "Termico & Lubrificazione", status: .unavailable, scoreImpact: 0, summaryIt: "In attesa dati olio/acqua.", measuredDetailIt: "-"))

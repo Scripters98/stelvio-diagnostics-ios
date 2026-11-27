@@ -19,8 +19,8 @@ public enum ISOTPReassembler {
         let cleanedLines = rawText
             .replacingOccurrences(of: "\r", with: "\n")
             .split(separator: "\n")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && $0 != ">" }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ">"))) }
+            .filter { !$0.isEmpty }
 
         var flatMessages: [ReassembledISOTPMessage] = []
         var buffersByECU: [String: MultiFrameAccumulator] = [:]
@@ -68,6 +68,7 @@ public enum ISOTPReassembler {
 
             // Rileva eventuale header CAN 29-bit in testa (8 caratteri hex tipo 18DAF110) o 11-bit (3 char tipo 7E8)
             let tokens = upper.split(separator: " ").map(String.init)
+            let compact = upper.filter { !$0.isWhitespace }
             var sourceHeader = defaultHeader
             var payloadHexStr = upper
 
@@ -77,9 +78,9 @@ public enum ISOTPReassembler {
             } else if tokens.count >= 2, tokens[0].count == 3, UInt16(tokens[0], radix: 16) != nil {
                 sourceHeader = tokens[0]
                 payloadHexStr = tokens.dropFirst().joined()
-            } else if upper.hasPrefix("18DAF1"), upper.count > 8, !upper.contains(" ") {
-                sourceHeader = String(upper.prefix(8))
-                payloadHexStr = String(upper.dropFirst(8))
+            } else if compact.hasPrefix("18DAF1"), compact.count > 8 {
+                sourceHeader = String(compact.prefix(8))
+                payloadHexStr = String(compact.dropFirst(8))
             }
 
             let bytes = parseHexBytes(payloadHexStr)
