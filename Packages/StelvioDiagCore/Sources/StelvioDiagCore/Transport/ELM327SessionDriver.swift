@@ -314,6 +314,19 @@ public actor ELM327SessionDriver {
         )
     }
 
+    static func selectResponse(_ messages: [ReassembledISOTPMessage], for parameter: ParameterDefinition) -> ReassembledISOTPMessage? {
+        let candidates = messages.filter { $0.canSourceHeader == parameter.canResponseHeader }
+        let identifier = UInt16(parameter.didOrPidHex, radix: 16)
+        let service = UInt8(parameter.serviceHex, radix: 16)
+        guard let identifier, let service else { return nil }
+        let low = UInt8(truncatingIfNeeded: identifier)
+        let prefix: [UInt8] = service == 0x22
+            ? [0x62, UInt8(identifier >> 8), low]
+            : [service &+ 0x40, low]
+        return candidates.first { !$0.isTruncated && $0.payload.starts(with: prefix) }
+            ?? candidates.first { $0.payload.starts(with: prefix) || $0.payload.starts(with: [0x7F, service]) || $0.payload.isEmpty }
+    }
+
     private func readASCIIUDS(did: String) async -> String? {
         guard let raw = try? await transport.sendCommand("22\(did)", timeoutSec: 1.5),
               let msg = ISOTPReassembler.parseRawELMResponse(raw).first(where: { $0.payload.count > 3 && $0.payload[0] == 0x62 }) else {
@@ -561,7 +574,7 @@ public actor ELM327SessionDriver {
                 let latencyMs = Date().timeIntervalSince(t0) * 1000.0
                 await recordBusLatencyAndAdapt(latencyMs: latencyMs, hadTimeoutOrNoData: raw.uppercased().contains("NO DATA"))
                 let msgs = ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: rep.canResponseHeader)
-                let msg = msgs.first(where: { $0.canSourceHeader == rep.canResponseHeader || msgs.count == 1 }) ?? msgs.first
+                let msg = Self.selectResponse(msgs, for: rep)
 
                 for param in group.members {
                     var health = channelHealth[param.id] ?? ChannelHealth(parameterId: param.id)
@@ -571,9 +584,9 @@ public actor ELM327SessionDriver {
 
                     guard let msg else {
                         health.droppedSamples += 1
-                        health.lastErrorIt = "Nessuna risposta ricevuta"
+                        health.lastErrorIt = "Nessuna risposta corrispondente alla richiesta"
                         channelHealth[param.id] = health
-                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: Date().timeIntervalSince(sessionStart), value: nil, rawHex: "", latencyMs: latencyMs, freshness: .missing(reasonIt: "Nessuna risposta")))
+                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: Date().timeIntervalSince(sessionStart), value: nil, rawHex: msgs.first?.payloadHex ?? "", latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
                         continue
                     }
 

@@ -2,6 +2,19 @@ import XCTest
 @testable import StelvioDiagCore
 
 final class StelvioDiagCoreTests: XCTestCase {
+    func testMismatchedDIDAndColdDPFProgress() throws {
+        let catalog = try CatalogLoader.loadBundledCatalog()
+        let counter = try XCTUnwrap(catalog.parameters.first { $0.id == "ecm_dpf_flow_res_regens" })
+        let wrong = ISOTPReassembler.parseRawELMResponse("62 18 A5 00")
+        let correct = ISOTPReassembler.parseRawELMResponse("62 38 35 01")
+        XCTAssertNil(ELM327SessionDriver.selectResponse(wrong, for: counter))
+        XCTAssertEqual(ELM327SessionDriver.selectResponse(wrong + correct, for: counter)?.payload, [0x62, 0x38, 0x35, 1])
+        var monitor = DPFRegenMonitor()
+        for progress in [0.52, 0.52, 0, 0] {
+            XCTAssertNil(monitor.update(values: ["ecm_dpf_regen_progress": progress, "ecm_dpf_temp_up": 69]).event)
+        }
+    }
+
     func test01_CatalogLoadsAndSeparatesCandidates() throws {
         let bundle = try CatalogLoader.loadBundledCatalog()
         XCTAssertGreaterThanOrEqual(bundle.variants.count, 3)

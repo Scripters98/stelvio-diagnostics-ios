@@ -129,16 +129,16 @@ public struct DPFRegenMonitor: Sendable {
         let clog = values["ecm_dpf_clogging_pct"]
         let soot = values["ecm_dpf_soot_grams"]
         let dp = values["ecm_dpf_diff_pressure"]
-        let rpm = values["ecm_rpm"]
+        let rpm = values["ecm_rpm"] ?? values["obd_rpm_010c"]
 
         let progressActive = progress > 0.5 && progress < 99.8
         let forcedActive = forcedState > 0.5
         let thermalAfterActive = afterFuel > 1.2 && (tempUp ?? 0) > 420.0
         let highExothermActive = (tempUp ?? 0) >= 540.0
-        let rawActive = (rpm ?? 800) > 400 && (progressActive || forcedActive || thermalAfterActive || highExothermActive)
+        let rawActive = (rpm.map { $0 > 400 } ?? true) && (forcedActive || thermalAfterActive || highExothermActive)
 
         var triggerParts: [String] = []
-        if progressActive { triggerParts.append(String(format: "22380B=%.0f%%", progress)) }
+        if rawActive && progressActive { triggerParts.append(String(format: "22380B=%.0f%%", progress)) }
         if forcedActive { triggerParts.append(String(format: "2218EC=%.0f", forcedState)) }
         if thermalAfterActive { triggerParts.append(String(format: "After=%.1f mm³", afterFuel)) }
         if highExothermActive, let t = tempUp { triggerParts.append(String(format: "T.DPF=%.0f°C", t)) }
