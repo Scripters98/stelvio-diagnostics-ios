@@ -203,7 +203,8 @@ struct LiveTelemetryView: View {
             return sample.freshness
         }
         if let health {
-            return health.freshness(at: viewModel.clockTick, staleThresholdSec: 2.5)
+            let threshold = viewModel.busTimingSnapshot?.dynamicStaleThresholdSec ?? 3.5
+            return health.freshness(at: viewModel.clockTick, staleThresholdSec: threshold)
         }
         return sample?.freshness ?? .missing(reasonIt: "In attesa")
     }

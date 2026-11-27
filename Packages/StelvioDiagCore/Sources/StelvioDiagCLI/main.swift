@@ -298,7 +298,49 @@ struct StelvioDiagCLI {
         if case .blocked(let rs) = clrBlk { try check(rs.count >= 3, "Blocco cancellazione $14") } else { try check(false, "Doveva bloccare $14") }
         print("  [PASS] 8. Parità AlfaOBD & Ottimizzazione BLE (' 1', deduplicazione CAN, IMA, Scatola Nera, Freeze Frame, Attuatori/Procedure)")
 
-        print("\nESITO SELF-TEST: 8/8 GRUPPI VERIFICATI CON 0 ERRORI.")
+        // Test 9: Notifiche Rigenerazione DPF, Bus Lento (> 200 ms), Pagella Salute & Export AI `llms.txt`
+        var dpfMon = DPFRegenMonitor()
+        let baseDate = Date()
+        let r0 = dpfMon.update(values: ["ecm_rpm": 1800, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 310, "ecm_dpf_soot_grams": 22.0], at: baseDate)
+        try check(!r0.snapshot.isRegenerating && r0.event == nil, "Idle iniziale senza notifica")
+        let r1 = dpfMon.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 45, "ecm_dpf_temp_up": 615, "ecm_fuel_after": 9.8, "ecm_dpf_soot_grams": 13.0], at: baseDate.addingTimeInterval(2))
+        try check(r1.snapshot.isRegenerating && r1.event?.kind == .active, "Avvio rigenerazione deve emettere evento notifica .active")
+        let r2 = dpfMon.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 92, "ecm_dpf_temp_up": 625, "ecm_fuel_after": 8.0, "ecm_dpf_soot_grams": 5.0], at: baseDate.addingTimeInterval(4))
+        try check(r2.snapshot.isRegenerating && r2.event == nil, "Nessuna notifica duplicata durante la stessa rigenerazione")
+        let r3a = dpfMon.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 410, "ecm_dpf_soot_grams": 4.1, "ecm_dpf_clogging_pct": 18.0], at: baseDate.addingTimeInterval(6))
+        try check(r3a.event == nil, "Isteresi completamento a motore acceso richiede 2 letture concordanti")
+        let r3b = dpfMon.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 380, "ecm_dpf_soot_grams": 4.1, "ecm_dpf_clogging_pct": 18.0], at: baseDate.addingTimeInterval(8))
+        try check(!r3b.snapshot.isRegenerating && r3b.event?.kind == .completed, "Completamento regolare dopo picco >=82% e residuo ~4.1g")
+        let coolWarn = ThermalShutdownAdvisor.evaluate(values: ["ecm_dpf_temp_up": 380, "ecm_egt_turbo_in": 350], isRegenerating: false)
+        try check(!coolWarn.safeToShutdown, "Advisor cooldown deve segnalare EGT > 330 C")
+
+        // Verifica bus lento (> 200 ms): ReplayTransport con 240 ms per comando -> escalation automatica ATST96 (600 ms)
+        let slowTransport = ReplayTransport(template: template, simulatedCommandDelayMs: 240.0)
+        _ = try await slowTransport.connect(adapterId: "SLOW-BUS-240MS")
+        let slowDriver = ELM327SessionDriver(transport: slowTransport, timingProfile: .autoAdaptive)
+        _ = try await slowDriver.initializeELM()
+        let slowParams = [byId["ecm_rpm"]!, byId["ecm_coolant_temp"]!]
+        let slowSamples = await slowDriver.pollParameters(slowParams, sessionStart: Date(), cycleIndex: 0)
+        try check(slowSamples.allSatisfy { $0.value != nil }, "Nessun timeout su bus CAN simulato a 240 ms")
+        let slowTiming = await slowDriver.currentBusTimingSnapshot(activeChannelCount: 12)
+        try check(slowTiming.isSlowBusDetected && slowTiming.currentATSTHex == "96" && slowTiming.dynamicStaleThresholdSec > 3.5, "Auto-escalation bus >200 ms verso ATST 96 e soglia scaduto dinamica")
+
+        // Verifica HealthScorecard + LLMDiagnosticExporter (`llms.txt` + JSON) con oscuramento VIN
+        let health = VehicleHealthEvaluator.evaluate(
+            latestValues: ["ecm_voltage_internal": 12.1, "bcm_voltage_ibs": 12.8, "ecm_dpf_soot_grams": 10.0, "ecm_dpf_clogging_pct": 98.0],
+            koeoValues: ["ecm_dpf_diff_pressure": 13.0],
+            dtcs: [DTCRecord(code: "P244B", titleIt: "DPF", descriptionIt: "", ecu: "ECM", serviceOrigin: "UDS", statusByteHex: "2F", flags: DTCStatusFlags(statusByte: 0x2F), severity: "alta")],
+            ecuStates: []
+        )
+        try check(health.overallScore < 85 && health.subsystems.count >= 2, "Health scorecard deve penalizzare caduta tensione IBS->ECM e P244B")
+        let aiSession = RecordedSession(titleIt: "Test AI LLMs", isExampleReplay: true, vehicleModel: "Stelvio 2.2", variantId: "stelvio-949-22jtdm-210-e6b-g142", vin: "ZARFAHBN0J7000000", adapterName: "KONNWEI", ecuIdentities: [], dtcs: [], samples: optSamples, imaRecords: imaCodes, flightRecorder: flightRec, regenEventsLog: ["Avvio 45%"], healthReport: health)
+        let llmsMd = LLMDiagnosticExporter.exportLLMsContextMarkdown(session: aiSession, parametersById: byId, busTiming: slowTiming, healthReport: health, redactPersonalData: true)
+        let aiJson = LLMDiagnosticExporter.exportStructuredAIJSON(session: aiSession, parametersById: byId, busTiming: slowTiming, healthReport: health, redactPersonalData: true)
+        try check(llmsMd.contains("llms.txt") && llmsMd.contains("SENZA AdBlue/SCR") && llmsMd.contains("ZARFAH***********") && !llmsMd.contains("ZARFAHBN0J7000000"), "Export llms.txt completo e VIN oscurato")
+        try check(aiJson.contains("stelvio.diag.llms-context.v1") && !aiJson.contains("ZARFAHBN0J7000000"), "Export AI JSON strutturato e VIN oscurato")
+        print("  [PASS] 9. Notifiche DPF, Bus Lento > 200 ms (escalation ATST96), Cooldown Turbina, Health Score & Export AI llms.txt")
+
+        print("\nESITO SELF-TEST: 9/9 GRUPPI VERIFICATI CON 0 ERRORI.")
     }
 
     static func runAutoAuthVerification(bundle _: DiagnosticCatalogBundle) async throws {

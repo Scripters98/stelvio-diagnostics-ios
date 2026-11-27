@@ -471,4 +471,50 @@ final class StelvioDiagCoreTests: XCTestCase {
             XCTFail("La cancellazione $14 doveva essere bloccata senza SGW, a motore acceso e senza conferma")
         }
     }
+
+    func test11_DPFRegenAlerts_SlowBusOver200ms_HealthScore_And_LLMsExport() async throws {
+        let bundle = try CatalogLoader.loadBundledCatalog()
+        let byId = Dictionary(uniqueKeysWithValues: bundle.parameters.map { ($0.id, $0) })
+        let template = try XCTUnwrap(bundle.replaySessions.last)
+
+        // 1. Transizioni DPFRegenMonitor (nessuna notifica duplicata) + Cooldown
+        var monitor = DPFRegenMonitor()
+        let t0 = Date()
+        let s0 = monitor.update(values: ["ecm_rpm": 1700, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 310], at: t0)
+        XCTAssertFalse(s0.snapshot.isRegenerating)
+        XCTAssertNil(s0.event)
+
+        let s1 = monitor.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 45, "ecm_dpf_temp_up": 615, "ecm_fuel_after": 9.8], at: t0.addingTimeInterval(2))
+        XCTAssertTrue(s1.snapshot.isRegenerating)
+        XCTAssertEqual(s1.event?.kind, .active)
+
+        let s2 = monitor.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 90, "ecm_dpf_temp_up": 620, "ecm_fuel_after": 8.0], at: t0.addingTimeInterval(4))
+        XCTAssertTrue(s2.snapshot.isRegenerating)
+        XCTAssertNil(s2.event)
+
+        _ = monitor.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 390, "ecm_dpf_soot_grams": 4.1, "ecm_dpf_clogging_pct": 18], at: t0.addingTimeInterval(6))
+        let s4 = monitor.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 360, "ecm_dpf_soot_grams": 4.1, "ecm_dpf_clogging_pct": 18], at: t0.addingTimeInterval(8))
+        XCTAssertFalse(s4.snapshot.isRegenerating)
+        XCTAssertEqual(s4.event?.kind, .completed)
+
+        // 2. Bus lento (> 200 ms) con delay reale 240 ms -> escalation ATST96 (600 ms) e zero errori
+        let slowTransport = ReplayTransport(template: template, simulatedCommandDelayMs: 240.0)
+        _ = try await slowTransport.connect(adapterId: "SLOW-TEST")
+        let slowDriver = ELM327SessionDriver(transport: slowTransport, timingProfile: .autoAdaptive)
+        _ = try await slowDriver.initializeELM()
+        let slowSamples = await slowDriver.pollParameters([byId["ecm_rpm"]!, byId["ecm_coolant_temp"]!], sessionStart: Date())
+        XCTAssertTrue(slowSamples.allSatisfy { $0.value != nil })
+        let timing = await slowDriver.currentBusTimingSnapshot(activeChannelCount: 12)
+        XCTAssertTrue(timing.isSlowBusDetected)
+        XCTAssertEqual(timing.currentATSTHex, "96")
+        XCTAssertGreaterThan(timing.dynamicStaleThresholdSec, 3.5)
+
+        // 3. Export AI llms.txt & JSON oscurati
+        let health = VehicleHealthEvaluator.evaluate(latestValues: ["ecm_voltage_internal": 12.1, "bcm_voltage_ibs": 12.8], koeoValues: ["ecm_dpf_diff_pressure": 13.0], dtcs: [], ecuStates: [])
+        XCTAssertLessThan(health.overallScore, 85)
+        let sess = RecordedSession(titleIt: "XCTest AI", isExampleReplay: true, vehicleModel: "Stelvio", variantId: "stelvio-949-22jtdm-210-e6b-g142", vin: "ZARFAHBN0J7000000", adapterName: "KONNWEI", ecuIdentities: [], dtcs: [], samples: slowSamples, healthReport: health)
+        let md = LLMDiagnosticExporter.exportLLMsContextMarkdown(session: sess, parametersById: byId, busTiming: timing, healthReport: health, redactPersonalData: true)
+        XCTAssertTrue(md.contains("llms.txt") && md.contains("ZARFAH***********"))
+        XCTAssertFalse(md.contains("ZARFAHBN0J7000000"))
+    }
 }

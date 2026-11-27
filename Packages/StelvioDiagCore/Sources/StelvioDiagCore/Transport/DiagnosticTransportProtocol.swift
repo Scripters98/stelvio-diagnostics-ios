@@ -70,11 +70,17 @@ public actor ReplayTransport: DiagnosticTransportProtocol {
     private var currentHeader: String = "18DA10F1"
     private var connected: Bool = false
     private var faultRules: [FaultInjectionRule]
+    private var simulatedCommandDelayMs: Double
     public private(set) var sentCommandsHistory: [String] = []
 
-    public init(template: ReplaySessionTemplate, faultRules: [FaultInjectionRule] = []) {
+    public init(
+        template: ReplaySessionTemplate,
+        faultRules: [FaultInjectionRule] = [],
+        simulatedCommandDelayMs: Double = 0
+    ) {
         self.template = template
         self.faultRules = faultRules
+        self.simulatedCommandDelayMs = simulatedCommandDelayMs
 
         var pCont: AsyncStream<PhoneBluetoothState>.Continuation!
         self.phoneBluetoothStream = AsyncStream { pCont = $0 }
@@ -147,6 +153,10 @@ public actor ReplayTransport: DiagnosticTransportProtocol {
 
         guard connected else {
             throw TransportError.adapterNotConnected
+        }
+
+        if simulatedCommandDelayMs > 0 && !baseCmd.hasPrefix("AT") {
+            try await Task.sleep(nanoseconds: UInt64(simulatedCommandDelayMs * 1_000_000))
         }
 
         for rule in faultRules {

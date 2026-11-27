@@ -299,6 +299,125 @@
           }
         }
       ]
+    },
+    {
+      "id": "replay-dpf-active-regen-slowbus",
+      "titleIt": "Esempio 4 — Rigenerazione DPF in Corso + Cooldown + Completamento",
+      "subtitleIt": "Simulazione ciclo completo (avvio post-iniezione After, 625 °C DPF, avviso notifica push e completamento al 18% / 4.1 g)",
+      "isExampleReplay": true,
+      "scenarioTag": "dpf_fast_rise_50km",
+      "vehicleProfile": {
+        "vin": "ZARFAHBN0J7000000",
+        "modelName": "Alfa Romeo Stelvio 2.2 JTDm 210 CV Q4 (Euro 6b NSC)",
+        "modelYear": 2018,
+        "marketOrigin": "EMEA / Europa",
+        "countryOfUse": "Italia",
+        "variantId": "stelvio-949-22jtdm-210-e6b-g142"
+      },
+      "adapterIdentity": {
+        "name": "KONNWEI BLE 5.0 (Simulazione Rigenerazione)",
+        "elmVersion": "ELM327 v1.5",
+        "deviceChipDescription": "KONNWEI KW90x BLE 5.0 UART (FFF0/FFF1/FFF2)",
+        "supportsATSP7": true,
+        "supports29BitHeaders": true,
+        "obdPin16Voltage": 14.1
+      },
+      "ecuIdentities": [
+        {
+          "ecu": "ECM",
+          "protocol": "ISO 15765-4 CAN 29-bit 500 kbps",
+          "vin": "ZARFAHBN0J7000000",
+          "boschHw": "0281033903",
+          "fcaHw": "50552130",
+          "swNumber": "10SW043727",
+          "calNumber": "52139019",
+          "bootSoftware": "SB_V23.00.01/1793"
+        }
+      ],
+      "dtcs": [],
+      "markers": [
+        {
+          "id": "m-pre",
+          "timestampOffsetSec": 0.0,
+          "label": "Prima dell'avvio (DPF 98%)"
+        },
+        {
+          "id": "m-run",
+          "timestampOffsetSec": 2.0,
+          "label": "Post-iniezione After attiva (615 °C)"
+        },
+        {
+          "id": "m-end",
+          "timestampOffsetSec": 6.0,
+          "label": "Rigenerazione completata (residuo 4.1 g)"
+        }
+      ],
+      "frames": [
+        {
+          "timestampOffsetSec": 0.0,
+          "responsesHex": {
+            "ecm_rpm": "62 10 00 1C 20",
+            "ecm_coolant_temp": "62 10 03 18 9C",
+            "ecm_voltage_internal": "62 19 55 6E A0",
+            "ecm_dpf_diff_pressure": "62 18 E2 00 42",
+            "ecm_dpf_clogging_pct": "62 18 E4 19 18",
+            "ecm_dpf_soot_grams": "62 18 AA 00 DC 00 00 00 00 00 00 00 00 00 00",
+            "ecm_dpf_regen_progress": "62 38 0B 00 00",
+            "ecm_dpf_temp_up": "62 18 DE 43 F8",
+            "ecm_dpf_temp_down": "62 39 15 41 A0",
+            "ecm_egt_turbo_in": "62 38 36 47 E0",
+            "ecm_fuel_after": "62 18 CC 00 00"
+          }
+        },
+        {
+          "timestampOffsetSec": 2.0,
+          "responsesHex": {
+            "ecm_rpm": "62 10 00 1F 40",
+            "ecm_coolant_temp": "62 10 03 19 00",
+            "ecm_voltage_internal": "62 19 55 6E A0",
+            "ecm_dpf_diff_pressure": "62 18 E2 00 3A",
+            "ecm_dpf_clogging_pct": "62 18 E4 0E B8",
+            "ecm_dpf_soot_grams": "62 18 AA 00 84 00 00 00 00 00 00 00 00 00 00",
+            "ecm_dpf_regen_progress": "62 38 0B 73 33",
+            "ecm_dpf_temp_up": "62 18 DE 80 02",
+            "ecm_dpf_temp_down": "62 39 15 7E D0",
+            "ecm_egt_turbo_in": "62 38 36 79 18",
+            "ecm_fuel_after": "62 18 CC 0C 80"
+          }
+        },
+        {
+          "timestampOffsetSec": 4.0,
+          "responsesHex": {
+            "ecm_rpm": "62 10 00 1F 40",
+            "ecm_coolant_temp": "62 10 03 19 32",
+            "ecm_voltage_internal": "62 19 55 6E A0",
+            "ecm_dpf_diff_pressure": "62 18 E2 00 26",
+            "ecm_dpf_clogging_pct": "62 18 E4 06 66",
+            "ecm_dpf_soot_grams": "62 18 AA 00 40 00 00 00 00 00 00 00 00 00 00",
+            "ecm_dpf_regen_progress": "62 38 0B EB 85",
+            "ecm_dpf_temp_up": "62 18 DE 81 F6",
+            "ecm_dpf_temp_down": "62 39 15 80 C4",
+            "ecm_egt_turbo_in": "62 38 36 7B 0C",
+            "ecm_fuel_after": "62 18 CC 0A 28"
+          }
+        },
+        {
+          "timestampOffsetSec": 6.0,
+          "responsesHex": {
+            "ecm_rpm": "62 10 00 0D 48",
+            "ecm_coolant_temp": "62 10 03 19 32",
+            "ecm_voltage_internal": "62 19 55 6E A0",
+            "ecm_dpf_diff_pressure": "62 18 E2 00 10",
+            "ecm_dpf_clogging_pct": "62 18 E4 04 A0",
+            "ecm_dpf_soot_grams": "62 18 AA 00 29 00 00 00 00 00 00 00 00 00 00",
+            "ecm_dpf_regen_progress": "62 38 0B 00 00",
+            "ecm_dpf_temp_up": "62 18 DE 4E 20",
+            "ecm_dpf_temp_down": "62 39 15 47 E0",
+            "ecm_egt_turbo_in": "62 38 36 4B C8",
+            "ecm_fuel_after": "62 18 CC 00 00"
+          }
+        }
+      ]
     }
   ]
 }

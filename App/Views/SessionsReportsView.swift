@@ -7,8 +7,22 @@ struct SessionsReportsView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Opzioni Esportazione & Privacy") {
+                Section("Opzioni Esportazione AI & Privacy") {
                     Toggle("Oscura identificativi personali (VIN / ID adattatore)", isOn: $viewModel.redactExports)
+
+                    Button {
+                        viewModel.copyCurrentSessionLLMsToClipboard()
+                    } label: {
+                        Label("Copia Sessione Corrente in formato llms.txt per AI", systemImage: "doc.on.clipboard")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(viewModel.sampleHistory.isEmpty && viewModel.dtcs.isEmpty)
+
+                    if let confirm = viewModel.aiClipboardConfirmationIt {
+                        Text(confirm)
+                            .font(.caption.bold())
+                            .foregroundStyle(.green)
+                    }
                 }
 
                 Section("Sessioni Registrate Localmente (\(viewModel.savedSessions.count))") {
@@ -41,6 +55,18 @@ struct SessionsReportsView: View {
                                     Label("Esporta Report Markdown + CSV", systemImage: "square.and.arrow.up")
                                 }
                                 .font(.caption.bold())
+
+                                ShareLink(items: viewModel.exportAIURLs(for: session)) {
+                                    Label("Condividi con AI (llms.txt + JSON)", systemImage: "brain.head.profile")
+                                }
+                                .font(.caption.bold())
+
+                                Button {
+                                    viewModel.copySessionLLMsToClipboard(session)
+                                } label: {
+                                    Label("Copia llms.txt negli Appunti", systemImage: "doc.on.doc")
+                                }
+                                .font(.caption)
                             }
                             .padding(.vertical, 4)
                         }

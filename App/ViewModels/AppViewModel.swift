@@ -137,11 +137,22 @@ final class AppViewModel: ObservableObject {
     @Published var lastProtectedOperationOutcomeIt: String?
     @Published var ecuFileInspection: ECUFileInspectionReport?
 
-    // Stato replay & esportazione
+    // Stato replay, notifiche DPF, AI llms.txt, bus > 200 ms & esportazione
     @Published var redactExports: Bool = true
     @Published var replayProgressIndex: Int = 0
     @Published var activeReplayTemplate: ReplaySessionTemplate?
     @Published var clockTick: Date = Date()
+
+    @Published var dpfRegenSnapshot: DPFRegenSnapshot = DPFRegenSnapshot()
+    @Published var thermalCooldown: ThermalCooldownStatus = ThermalShutdownAdvisor.evaluate(values: [:], isRegenerating: false)
+    @Published var healthReport: VehicleHealthReport?
+    @Published var busTimingProfile: OBDBusTimingProfile = .autoAdaptive
+    @Published var busTimingSnapshot: OBDBusTimingSnapshot?
+    @Published var enableRegenNotifications: Bool = true
+    @Published var enableVoiceRegenAlerts: Bool = false
+    @Published var keepScreenAwake: Bool = true
+    @Published var regenEventsLog: [String] = []
+    @Published var aiClipboardConfirmationIt: String?
 
     private let bleTransport = CoreBluetoothELMTransport()
     private var activeTransport: DiagnosticTransportProtocol?
@@ -156,6 +167,7 @@ final class AppViewModel: ObservableObject {
     private var pollingTask: Task<Void, Never>?
     private var sessionStartDate: Date = Date()
     private var pollCycleIndex: Int = 0
+    private var dpfRegenMonitor = DPFRegenMonitor()
     private var streamTasks: [Task<Void, Never>] = []
     private let activeDiagService = ActiveDiagnosticsService()
 
@@ -163,6 +175,10 @@ final class AppViewModel: ObservableObject {
         loadCatalogAndSessions()
         observeBLEStreams(from: bleTransport)
         evaluateGovernance()
+        IOSRegenNotificationManager.shared.setKeepScreenAwake(keepScreenAwake)
+        Task {
+            _ = await IOSRegenNotificationManager.shared.requestAuthorizationIfNeeded()
+        }
     }
 
     func applyPreset(_ preset: TelemetryPreset) {
@@ -243,7 +259,9 @@ final class AppViewModel: ObservableObject {
             do {
                 let report = try await bleTransport.connect(adapterId: adapter.id)
                 self.gattReport = report
-                let drv = ELM327SessionDriver(transport: bleTransport)
+                dpfRegenMonitor.reset()
+                regenEventsLog.removeAll()
+                let drv = ELM327SessionDriver(transport: bleTransport, timingProfile: busTimingProfile)
                 self.driver = drv
                 let elm = try await drv.initializeELM()
                 self.stack.elmInterpreter = elm
@@ -255,6 +273,7 @@ final class AppViewModel: ObservableObject {
                     self.dtcs = (try? await drv.readDTCs(catalog: dtcCat)) ?? []
                 }
                 await refreshDeepECUData(driver: drv)
+                self.busTimingSnapshot = await drv.currentBusTimingSnapshot(activeChannelCount: selectedParameterIds.count)
                 evaluateGovernance()
                 runSymptomAnalysis()
             } catch {
@@ -283,7 +302,9 @@ final class AppViewModel: ObservableObject {
                 _ = try await replay.startScanning()
                 let report = try await replay.connect(adapterId: "REPLAY-\(template.id)")
                 self.gattReport = report
-                let drv = ELM327SessionDriver(transport: replay)
+                dpfRegenMonitor.reset()
+                regenEventsLog.removeAll()
+                let drv = ELM327SessionDriver(transport: replay, timingProfile: busTimingProfile)
                 self.driver = drv
                 self.stack.elmInterpreter = try await drv.initializeELM()
                 self.supportedStandardPIDs = (try? await drv.querySupportedOBDPIDs()) ?? []
@@ -300,6 +321,7 @@ final class AppViewModel: ObservableObject {
 
                 await stepReplayAllFrames(replay: replay, driver: drv, template: template)
                 await refreshDeepECUData(driver: drv)
+                self.busTimingSnapshot = await drv.currentBusTimingSnapshot(activeChannelCount: selectedParameterIds.count)
                 evaluateGovernance()
                 runSymptomAnalysis()
             } catch {
@@ -378,8 +400,10 @@ final class AppViewModel: ObservableObject {
                 latestSamples[s.parameterId] = s
                 sampleHistory.append(s)
             }
+            updateDPFRegenAndThermalState(at: Date().addingTimeInterval(template.frames[idx].timestampOffsetSec), addMarkerOnTransition: false)
         }
         self.channelHealth = await driver.channelHealth
+        self.busTimingSnapshot = await driver.currentBusTimingSnapshot(activeChannelCount: paramsToRead.count)
     }
 
     func disconnect() {
@@ -426,7 +450,9 @@ final class AppViewModel: ObservableObject {
                     }
                 }
                 channelHealth = await driver.channelHealth
+                busTimingSnapshot = await driver.currentBusTimingSnapshot(activeChannelCount: selected.count)
                 clockTick = Date()
+                updateDPFRegenAndThermalState(at: clockTick, addMarkerOnTransition: isRecording)
                 runSymptomAnalysis()
                 try? await Task.sleep(nanoseconds: 120_000_000)
             }
@@ -456,12 +482,12 @@ final class AppViewModel: ObservableObject {
         sessionMarkers.append(ReplayMarker(timestampOffsetSec: max(0, offset), label: trimmed))
     }
 
-    func saveCurrentSession() {
+    func buildCurrentRecordedSessionSnapshot() -> RecordedSession {
         let ecmIdentity = stack.ecuStates.compactMap(\.identity)
         let title = stack.isReplayMode
             ? (activeReplayTemplate?.titleIt ?? "Sessione Replay Esempio")
             : "Sessione Stelvio (\(Date().formatted(date: .abbreviated, time: .shortened)))"
-        let session = RecordedSession(
+        return RecordedSession(
             titleIt: title,
             isExampleReplay: stack.isReplayMode,
             vehicleModel: "Alfa Romeo Stelvio 2.2 JTDm (949)",
@@ -473,8 +499,16 @@ final class AppViewModel: ObservableObject {
             markers: sessionMarkers,
             samples: sampleHistory,
             channelHealthSnapshot: Array(channelHealth.values),
-            analysisResults: activeSymptomAnalyses
+            analysisResults: activeSymptomAnalyses,
+            imaRecords: imaRecords,
+            flightRecorder: flightRecorder,
+            regenEventsLog: regenEventsLog,
+            healthReport: healthReport
         )
+    }
+
+    func saveCurrentSession() {
+        let session = buildCurrentRecordedSessionSnapshot()
         Task {
             _ = try? await sessionStore.save(session)
             savedSessions = (try? await sessionStore.loadAll()) ?? []
@@ -501,6 +535,58 @@ final class AppViewModel: ObservableObject {
             koeoValues: koeoMap,
             symptomFocus: selectedSymptomFocus
         )
+        healthReport = VehicleHealthEvaluator.evaluate(
+            latestValues: latestMap,
+            koeoValues: koeoMap,
+            dtcs: dtcs,
+            ecuStates: stack.ecuStates
+        )
+        thermalCooldown = ThermalShutdownAdvisor.evaluate(values: latestMap, isRegenerating: dpfRegenSnapshot.isRegenerating)
+    }
+
+    private func updateDPFRegenAndThermalState(at date: Date, addMarkerOnTransition: Bool) {
+        var latestMap: [String: Double] = [:]
+        for (id, sample) in latestSamples {
+            if let val = sample.value { latestMap[id] = val }
+        }
+        let res = dpfRegenMonitor.update(values: latestMap, at: date)
+        self.dpfRegenSnapshot = res.snapshot
+        self.thermalCooldown = ThermalShutdownAdvisor.evaluate(values: latestMap, isRegenerating: res.snapshot.isRegenerating)
+
+        if let ev = res.event {
+            let logLine = "\(ev.titleIt): \(ev.bodyIt)"
+            regenEventsLog.append(logLine)
+            if addMarkerOnTransition {
+                addMarker(label: ev.titleIt)
+            }
+            if enableRegenNotifications {
+                IOSRegenNotificationManager.shared.postRegenNotification(ev, speakVoice: enableVoiceRegenAlerts)
+            }
+        }
+    }
+
+    func updateBusTimingProfile(_ profile: OBDBusTimingProfile) {
+        guard let driver else { return }
+        Task {
+            await driver.setTimingProfile(profile)
+            self.busTimingSnapshot = await driver.currentBusTimingSnapshot(activeChannelCount: selectedParameterIds.count)
+        }
+    }
+
+    func simulateRegenNotificationTest() {
+        let ev = DPFRegenNotificationEvent(
+            kind: .active,
+            titleIt: "Prova Avviso: Rigenerazione DPF Avviata",
+            bodyIt: "Non spegnere il motore se possibile. T.DPF 615 °C · Avanzamento 45% (simulata).",
+            voicePromptIt: "Prova avviso vocale: rigenerazione filtro antiparticolato avviata.",
+            progressPct: 45,
+            dpfTempUpC: 615,
+            sootGrams: 11.2
+        )
+        Task {
+            _ = await IOSRegenNotificationManager.shared.requestAuthorizationIfNeeded()
+            IOSRegenNotificationManager.shared.postRegenNotification(ev, speakVoice: enableVoiceRegenAlerts)
+        }
     }
 
     func evaluateGovernance(simulatedAutoAuthFailure: String? = nil) {
@@ -694,5 +780,49 @@ final class AppViewModel: ObservableObject {
         try? csv.write(to: csvURL, atomically: true, encoding: .utf8)
         try? md.write(to: mdURL, atomically: true, encoding: .utf8)
         return [mdURL, csvURL]
+    }
+
+    func exportAIURLs(for session: RecordedSession) -> [URL] {
+        guard let params = catalog?.parameters else { return [] }
+        let byId = Dictionary(uniqueKeysWithValues: params.map { ($0.id, $0) })
+        let llmsMd = LLMDiagnosticExporter.exportLLMsContextMarkdown(
+            session: session,
+            parametersById: byId,
+            busTiming: busTimingSnapshot,
+            healthReport: session.healthReport ?? healthReport,
+            redactPersonalData: redactExports
+        )
+        let aiJSON = LLMDiagnosticExporter.exportStructuredAIJSON(
+            session: session,
+            parametersById: byId,
+            busTiming: busTimingSnapshot,
+            healthReport: session.healthReport ?? healthReport,
+            redactPersonalData: redactExports
+        )
+        let tmp = FileManager.default.temporaryDirectory
+        let llmsURL = tmp.appendingPathComponent("stelvio_llms_\(session.id.prefix(8)).txt")
+        let jsonURL = tmp.appendingPathComponent("stelvio_ai_context_\(session.id.prefix(8)).json")
+        try? llmsMd.write(to: llmsURL, atomically: true, encoding: .utf8)
+        try? aiJSON.write(to: jsonURL, atomically: true, encoding: .utf8)
+        return [llmsURL, jsonURL]
+    }
+
+    func copyCurrentSessionLLMsToClipboard() {
+        let session = buildCurrentRecordedSessionSnapshot()
+        copySessionLLMsToClipboard(session)
+    }
+
+    func copySessionLLMsToClipboard(_ session: RecordedSession) {
+        guard let params = catalog?.parameters else { return }
+        let byId = Dictionary(uniqueKeysWithValues: params.map { ($0.id, $0) })
+        let llmsMd = LLMDiagnosticExporter.exportLLMsContextMarkdown(
+            session: session,
+            parametersById: byId,
+            busTiming: busTimingSnapshot,
+            healthReport: session.healthReport ?? healthReport,
+            redactPersonalData: redactExports
+        )
+        IOSRegenNotificationManager.shared.copyToClipboard(llmsMd)
+        aiClipboardConfirmationIt = "Contesto AI (`llms.txt`, \(llmsMd.count) caratteri) copiato negli appunti\(redactExports ? " con VIN oscurato" : "")."
     }
 }

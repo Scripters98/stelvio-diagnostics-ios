@@ -1,6 +1,57 @@
 import Foundation
 
-/// Driver diagnostico sopra `DiagnosticTransportProtocol`: gestisce init ELM327, headers CAN 29-bit FCA, probing ECU, DTC e polling parametri con metriche reali.
+/// Profilo temporizzazioni OBD/ELM327 selezionabile o auto-adattivo per gestire sia CAN ad alta velocità sia bus/cloni lenti (> 200 ms).
+public enum OBDBusTimingProfile: String, Codable, Sendable, CaseIterable {
+    case autoAdaptive = "Auto-Adattivo (> 200 ms tollerato)"
+    case highSpeedFastCAN = "Veloce (ATST32 · 200 ms)"
+    case slowBusResilient = "Bus Lento (ATST96 · 600 ms)"
+    case ultraSlowConservative = "Ultra-Conservativo (ATSTFF · 1020 ms)"
+
+    public var initialATSTHex: String {
+        switch self {
+        case .autoAdaptive: return "64" // 408 ms: non tronca risposte tra 200 e 400 ms!
+        case .highSpeedFastCAN: return "32" // 200 ms
+        case .slowBusResilient: return "96" // 600 ms
+        case .ultraSlowConservative: return "FF" // 1020 ms
+        }
+    }
+
+    public var initialATSTMs: Int {
+        switch self {
+        case .autoAdaptive: return 408
+        case .highSpeedFastCAN: return 200
+        case .slowBusResilient: return 600
+        case .ultraSlowConservative: return 1020
+        }
+    }
+
+    public var hostTimeoutSec: Double {
+        switch self {
+        case .autoAdaptive: return 2.8
+        case .highSpeedFastCAN: return 1.8
+        case .slowBusResilient: return 4.5
+        case .ultraSlowConservative: return 6.0
+        }
+    }
+}
+
+/// Telemetria live delle prestazioni del bus CAN / interprete ELM327.
+public struct OBDBusTimingSnapshot: Codable, Sendable, Equatable {
+    public let profile: OBDBusTimingProfile
+    public let currentATSTHex: String
+    public let currentATSTMs: Int
+    public let hostTimeoutSec: Double
+    public let interCommandGuardMs: Double
+    public let ewmaLatencyMs: Double
+    public let p95LatencyMs: Double
+    public let isSlowBusDetected: Bool
+    public let frameCountHintEnabled: Bool
+    public let slowBusEscalations: Int
+    public let dynamicStaleThresholdSec: Double
+    public let statusNoteIt: String
+}
+
+/// Driver diagnostico sopra `DiagnosticTransportProtocol`: gestisce init ELM327, adattamento live bus > 200 ms, headers CAN 29-bit FCA, probing ECU, DTC e polling ottimizzato.
 public actor ELM327SessionDriver {
     private let transport: DiagnosticTransportProtocol
     private var currentHeader: String = ""
@@ -11,17 +62,80 @@ public actor ELM327SessionDriver {
     public private(set) var channelHealth: [String: ChannelHealth] = [:]
     private var latestValuesCache: [String: Double] = [:]
 
-    public init(transport: DiagnosticTransportProtocol) {
+    // Controllore adattivo bus lento (> 200 ms) + staggering round-robin
+    private var requestedTimingProfile: OBDBusTimingProfile = .autoAdaptive
+    private var currentATSTHex: String = "64"
+    private var currentATSTMs: Int = 408
+    private var currentHostTimeoutSec: Double = 2.8
+    private var interCommandGuardMs: Double = 10.0
+    private var ewmaLatencyMs: Double = 0
+    private var recentBusLatenciesMs: [Double] = []
+    private var isSlowBusDetected: Bool = false
+    private var slowBusEscalations: Int = 0
+    private var consecutiveSlowOrTimeoutCount: Int = 0
+    private var frameCountHintSupported: Bool = true
+    private var mediumRoundRobinCursor: Int = 0
+    private var slowRoundRobinCursor: Int = 0
+
+    public init(transport: DiagnosticTransportProtocol, timingProfile: OBDBusTimingProfile = .autoAdaptive) {
         self.transport = transport
+        self.requestedTimingProfile = timingProfile
+        self.currentATSTHex = timingProfile.initialATSTHex
+        self.currentATSTMs = timingProfile.initialATSTMs
+        self.currentHostTimeoutSec = timingProfile.hostTimeoutSec
     }
 
-    /// Inizializza ELM327 per Alfa Romeo Stelvio (ATAT1 adaptive timing + ATST32 200 ms + ATSP7 CAN 29-bit 500 kbps).
+    public func setTimingProfile(_ profile: OBDBusTimingProfile) async {
+        requestedTimingProfile = profile
+        currentATSTHex = profile.initialATSTHex
+        currentATSTMs = profile.initialATSTMs
+        currentHostTimeoutSec = profile.hostTimeoutSec
+        interCommandGuardMs = (profile == .slowBusResilient || profile == .ultraSlowConservative) ? 25.0 : 10.0
+        _ = try? await transport.sendCommand("ATST \(currentATSTHex)", timeoutSec: 2.0)
+        if let cb = transport as? CoreBluetoothELMTransport {
+            cb.setPacing(interCommandGuardMs: interCommandGuardMs)
+        }
+    }
+
+    public func currentBusTimingSnapshot(activeChannelCount: Int = 1) -> OBDBusTimingSnapshot {
+        let sorted = recentBusLatenciesMs.sorted()
+        let p95 = sorted.isEmpty ? ewmaLatencyMs : sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+        let effLatencySec = max(0.05, max(ewmaLatencyMs, p95) / 1000.0)
+        // Soglia scaduto dinamica: su bus lenti > 200 ms evita falsi allarmi "Scaduto"
+        let staleSec = max(2.5, effLatencySec * Double(max(4, min(14, activeChannelCount))) * 2.2)
+
+        let note: String
+        if isSlowBusDetected {
+            note = String(format: "Bus > 200 ms rilevato (EWMA %.0f ms): ATST alzato a %@ (%d ms), timeout %.1fs, guard %.0f ms.", ewmaLatencyMs, currentATSTHex, currentATSTMs, currentHostTimeoutSec, interCommandGuardMs)
+        } else if recentBusLatenciesMs.isEmpty {
+            note = "Profilo \(requestedTimingProfile.rawValue) · ATST \(currentATSTHex) (\(currentATSTMs) ms)"
+        } else {
+            note = String(format: "Bus regolare (EWMA %.0f ms, P95 %.0f ms) · ATST %@ (%d ms)", ewmaLatencyMs, p95, currentATSTHex, currentATSTMs)
+        }
+
+        return OBDBusTimingSnapshot(
+            profile: requestedTimingProfile,
+            currentATSTHex: currentATSTHex,
+            currentATSTMs: currentATSTMs,
+            hostTimeoutSec: currentHostTimeoutSec,
+            interCommandGuardMs: interCommandGuardMs,
+            ewmaLatencyMs: ewmaLatencyMs,
+            p95LatencyMs: p95,
+            isSlowBusDetected: isSlowBusDetected,
+            frameCountHintEnabled: frameCountHintSupported,
+            slowBusEscalations: slowBusEscalations,
+            dynamicStaleThresholdSec: staleSec,
+            statusNoteIt: note
+        )
+    }
+
+    /// Inizializza ELM327 per Alfa Romeo Stelvio (ATAT1 adaptive timing + ATST64 408 ms sicuro anche per bus >200 ms + ATSP7 CAN 29-bit 500 kbps).
     public func initializeELM() async throws -> ELMInterpreterState {
         interpreterState = .resetting
-        let atzResp = try await transport.sendCommand("ATZ", timeoutSec: 3.0)
+        let atzResp = try await transport.sendCommand("ATZ", timeoutSec: 3.5)
         let elmVer = atzResp.replacingOccurrences(of: ">", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let initSteps = ["ATE0", "ATL0", "ATS0", "ATH1", "ATCAF1", "ATAT1", "ATST32", "ATSP7"]
+        let initSteps = ["ATE0", "ATL0", "ATS0", "ATH1", "ATCAF1", "ATAT1", "ATST \(currentATSTHex)", "ATSP7"]
         var unsupported: [String] = []
 
         for step in initSteps {
@@ -372,14 +486,29 @@ public actor ELM327SessionDriver {
         let busParams = params.filter { $0.serviceHex.uppercased() != "CALC" }
 
         let scheduledBusParams: [ParameterDefinition]
-        if scheduleMode == .priorityOptimized {
-            scheduledBusParams = busParams.filter { param in
-                switch param.inferredPriorityTier {
-                case .fast: return true
-                case .medium: return (cycleIndex % 3) == 0
-                case .slow: return (cycleIndex % 10) == 0
+        if scheduleMode == .priorityOptimized && cycleIndex > 0 {
+            let fastParams = busParams.filter { $0.inferredPriorityTier == .fast }
+            let mediumParams = busParams.filter { $0.inferredPriorityTier == .medium }
+            let slowParams = busParams.filter { $0.inferredPriorityTier == .slow }
+
+            // Su bus > 200 ms riduce i picchi per ciclo con staggering round-robin invece di interrogare tutti gli slow insieme.
+            let maxMediumPerCycle = isSlowBusDetected ? 1 : 2
+            let maxSlowPerCycle = 1
+
+            var picked = fastParams
+            if !mediumParams.isEmpty {
+                for offset in 0..<min(maxMediumPerCycle, mediumParams.count) {
+                    picked.append(mediumParams[(mediumRoundRobinCursor + offset) % mediumParams.count])
                 }
+                mediumRoundRobinCursor = (mediumRoundRobinCursor + maxMediumPerCycle) % mediumParams.count
             }
+            if !slowParams.isEmpty && (cycleIndex % (isSlowBusDetected ? 3 : 2) == 0) {
+                for offset in 0..<min(maxSlowPerCycle, slowParams.count) {
+                    picked.append(slowParams[(slowRoundRobinCursor + offset) % slowParams.count])
+                }
+                slowRoundRobinCursor = (slowRoundRobinCursor + maxSlowPerCycle) % slowParams.count
+            }
+            scheduledBusParams = picked
         } else {
             scheduledBusParams = busParams
         }
@@ -420,9 +549,17 @@ public actor ELM327SessionDriver {
             do {
                 let expectedResp = rep.canResponseHeader.contains("*") ? nil : rep.canResponseHeader
                 try await setTargetHeaders(requestHeader: rep.canRequestHeader, responseHeader: expectedResp)
-                let wireCommand = useFrameCountOptimization ? rep.optimizedELMCommand : rep.requestHexCommand
-                let raw = try await transport.sendCommand(wireCommand, timeoutSec: 1.5)
+                let useHint = useFrameCountOptimization && frameCountHintSupported
+                var wireCommand = useHint ? rep.optimizedELMCommand : rep.requestHexCommand
+                var raw = try await transport.sendCommand(wireCommand, timeoutSec: currentHostTimeoutSec)
+                // Fallback automatico per cloni che rifiutano suffisso `" 1"` con `"?"`
+                if useHint && raw.trimmingCharacters(in: .whitespacesAndNewlines) == "?" {
+                    frameCountHintSupported = false
+                    wireCommand = rep.requestHexCommand
+                    raw = try await transport.sendCommand(wireCommand, timeoutSec: currentHostTimeoutSec)
+                }
                 let latencyMs = Date().timeIntervalSince(t0) * 1000.0
+                await recordBusLatencyAndAdapt(latencyMs: latencyMs, hadTimeoutOrNoData: raw.uppercased().contains("NO DATA"))
                 let msgs = ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: rep.canResponseHeader)
                 let msg = msgs.first(where: { $0.canSourceHeader == rep.canResponseHeader || msgs.count == 1 }) ?? msgs.first
 
@@ -495,6 +632,9 @@ public actor ELM327SessionDriver {
                 }
             } catch {
                 let latMs = Date().timeIntervalSince(t0) * 1000.0
+                if case TransportError.timeout = error {
+                    await recordBusLatencyAndAdapt(latencyMs: latMs, hadTimeoutOrNoData: true)
+                }
                 for param in group.members {
                     var health = channelHealth[param.id] ?? ChannelHealth(parameterId: param.id)
                     if health.sessionStartDate == nil { health.sessionStartDate = sessionStart }
@@ -542,6 +682,45 @@ public actor ELM327SessionDriver {
         try await setTargetHeaders(requestHeader: requestHeader, responseHeader: responseHeader)
         let raw = try await transport.sendCommand(hexCommand, timeoutSec: timeoutSec)
         return ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: responseHeader ?? "18DAF110")
+    }
+
+    private func recordBusLatencyAndAdapt(latencyMs: Double, hadTimeoutOrNoData: Bool) async {
+        recentBusLatenciesMs.append(latencyMs)
+        if recentBusLatenciesMs.count > 30 { recentBusLatenciesMs.removeFirst() }
+        ewmaLatencyMs = ewmaLatencyMs == 0 ? latencyMs : (0.7 * ewmaLatencyMs + 0.3 * latencyMs)
+
+        guard requestedTimingProfile == .autoAdaptive else { return }
+
+        if latencyMs > 200.0 || hadTimeoutOrNoData {
+            consecutiveSlowOrTimeoutCount += 1
+        } else if latencyMs < 150.0 {
+            consecutiveSlowOrTimeoutCount = max(0, consecutiveSlowOrTimeoutCount - 1)
+        }
+
+        // Dopo almeno 2 campioni lenti (> 200 ms) o timeout/NO DATA su profilo autoAdaptive, esegue escalation automatica del bus CAN
+        if (consecutiveSlowOrTimeoutCount >= 2 || ewmaLatencyMs > 200.0) && currentATSTMs < 600 {
+            isSlowBusDetected = true
+            slowBusEscalations += 1
+            currentATSTHex = "96"
+            currentATSTMs = 600
+            currentHostTimeoutSec = 4.5
+            interCommandGuardMs = 25.0
+            _ = try? await transport.sendCommand("ATST 96", timeoutSec: 2.0)
+            if let cb = transport as? CoreBluetoothELMTransport {
+                cb.setPacing(interCommandGuardMs: interCommandGuardMs)
+            }
+        } else if hadTimeoutOrNoData && consecutiveSlowOrTimeoutCount >= 4 && currentATSTMs < 1020 {
+            isSlowBusDetected = true
+            slowBusEscalations += 1
+            currentATSTHex = "FF"
+            currentATSTMs = 1020
+            currentHostTimeoutSec = 6.0
+            interCommandGuardMs = 35.0
+            _ = try? await transport.sendCommand("ATST FF", timeoutSec: 2.5)
+            if let cb = transport as? CoreBluetoothELMTransport {
+                cb.setPacing(interCommandGuardMs: interCommandGuardMs)
+            }
+        }
     }
 
     private func setTargetHeaders(requestHeader: String, responseHeader: String?) async throws {

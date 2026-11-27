@@ -2,7 +2,14 @@
 import Foundation
 
 /// Trasporto Bluetooth Low Energy reale basato su Apple Core Bluetooth per adattatori KONNWEI ELM327 BLE 5.0.
+/// Include coda seriale anti-sovrapposizione, pacing UART per bus lenti (> 200 ms) e riconnessione automatica reale.
 public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProtocol, @unchecked Sendable {
+    private struct QueuedCommand {
+        let command: String
+        let timeoutSec: Double
+        let continuation: CheckedContinuation<String, Error>
+    }
+
     private let queue = DispatchQueue(label: "it.alfaromeo.stelviodiag.ble")
 
     private let phoneCont: AsyncStream<PhoneBluetoothState>.Continuation
@@ -17,15 +24,26 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
     private var peripheralsById: [String: CBPeripheral] = [:]
     private var discoveredById: [String: DiscoveredAdapter] = [:]
     private var activePeripheral: CBPeripheral?
+    private var lastTargetAdapterId: String?
     private var writeCharacteristic: CBCharacteristic?
     private var notifyCharacteristic: CBCharacteristic?
 
     private var connectContinuation: CheckedContinuation<GATTVerificationReport, Error>?
-    private var commandContinuation: CheckedContinuation<String, Error>?
+    private var activeCommandContinuation: CheckedContinuation<String, Error>?
     private var commandTimeoutWorkItem: DispatchWorkItem?
+    private var pendingCommandQueue: [QueuedCommand] = []
+    private var isCommandInFlight: Bool = false
+
     private var responseBuffer: String = ""
     private var activeWriteType: CBCharacteristicWriteType = .withoutResponse
     private var maxWriteLength: Int = 20
+
+    // Pacing e riconnessione per adattatori BLE o linee CAN lente (> 200 ms)
+    private var interCommandGuardMs: Double = 10.0
+    private var lastCommandCompletionTime: Date = .distantPast
+    private var userInitiatedDisconnect: Bool = false
+    private var reconnectAttempt: Int = 0
+    private var reconnectWorkItem: DispatchWorkItem?
 
     public override init() {
         var pCont: AsyncStream<PhoneBluetoothState>.Continuation!
@@ -44,6 +62,13 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
         self.centralManager = CBCentralManager(delegate: self, queue: queue)
     }
 
+    /// Imposta l'intervallo minimo tra la chiusura di un comando e il successivo (utile con bus/adattatori > 200 ms).
+    public func setPacing(interCommandGuardMs: Double) {
+        queue.async {
+            self.interCommandGuardMs = max(0, min(150, interCommandGuardMs))
+        }
+    }
+
     public func startScanning() async throws {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             queue.async {
@@ -55,7 +80,6 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
                 }
                 self.discoveredById.removeAll()
                 self.bleCont.yield(.scanning)
-                // Scansione ampia per catturare anche lotti KONNWEI che non pubblicano FFF0 nell'advertising packet.
                 self.centralManager.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
                 cont.resume()
             }
@@ -77,6 +101,12 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
                     cont.resume(throwing: TransportError.gattVerificationFailed("Periferica \(adapterId) non trovata nella scansione corrente."))
                     return
                 }
+                self.reconnectWorkItem?.cancel()
+                self.reconnectWorkItem = nil
+                self.userInitiatedDisconnect = false
+                self.reconnectAttempt = 0
+                self.lastTargetAdapterId = adapterId
+
                 self.centralManager.stopScan()
                 self.connectContinuation = cont
                 self.activePeripheral = peripheral
@@ -90,6 +120,10 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
 
     public func disconnect() async {
         queue.async {
+            self.userInitiatedDisconnect = true
+            self.reconnectWorkItem?.cancel()
+            self.reconnectWorkItem = nil
+            self.reconnectAttempt = 0
             if let peripheral = self.activePeripheral {
                 self.centralManager.cancelPeripheralConnection(peripheral)
             }
@@ -100,53 +134,106 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
     public func sendCommand(_ command: String, timeoutSec: Double) async throws -> String {
         try await withCheckedThrowingContinuation { cont in
             queue.async {
-                guard let peripheral = self.activePeripheral,
-                      let txChar = self.writeCharacteristic,
-                      peripheral.state == .connected else {
-                    cont.resume(throwing: TransportError.adapterNotConnected)
-                    return
-                }
-
                 let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
-                let wire = trimmed + "\r"
-                guard let payload = wire.data(using: .ascii) else {
-                    cont.resume(throwing: TransportError.writeRejected("Comando non codificabile ASCII: \(trimmed)"))
-                    return
-                }
-
-                self.responseBuffer = ""
-                self.commandContinuation = cont
-
-                let timeoutItem = DispatchWorkItem { [weak self] in
-                    guard let self, let pending = self.commandContinuation else { return }
-                    self.commandContinuation = nil
-                    pending.resume(throwing: TransportError.timeout(command: trimmed, timeoutSec: timeoutSec))
-                }
-                self.commandTimeoutWorkItem = timeoutItem
-                self.queue.asyncAfter(deadline: .now() + timeoutSec, execute: timeoutItem)
-
-                // Rispetta il limite MTU effettivo (20B fallback su BLE standard o 185+ byte su BLE 5.0 negoziato).
-                let chunkSize = max(20, self.maxWriteLength)
-                var offset = 0
-                while offset < payload.count {
-                    let end = min(payload.count, offset + chunkSize)
-                    let chunk = payload.subdata(in: offset..<end)
-                    peripheral.writeValue(chunk, for: txChar, type: self.activeWriteType)
-                    offset = end
-                }
+                let item = QueuedCommand(command: trimmed, timeoutSec: timeoutSec, continuation: cont)
+                self.pendingCommandQueue.append(item)
+                self.pumpNextCommandIfIdle()
             }
+        }
+    }
+
+    private func pumpNextCommandIfIdle() {
+        guard !isCommandInFlight, !pendingCommandQueue.isEmpty else { return }
+
+        guard let peripheral = activePeripheral,
+              writeCharacteristic != nil,
+              peripheral.state == .connected else {
+            let queued = pendingCommandQueue
+            pendingCommandQueue.removeAll()
+            for item in queued {
+                item.continuation.resume(throwing: TransportError.adapterNotConnected)
+            }
+            return
+        }
+
+        let next = pendingCommandQueue.removeFirst()
+        let wire = next.command + "\r"
+        guard let payload = wire.data(using: .ascii) else {
+            next.continuation.resume(throwing: TransportError.writeRejected("Comando non codificabile ASCII: \(next.command)"))
+            pumpNextCommandIfIdle()
+            return
+        }
+
+        isCommandInFlight = true
+        let elapsedSinceLastMs = Date().timeIntervalSince(lastCommandCompletionTime) * 1000.0
+        let guardDelaySec = max(0.0, (interCommandGuardMs - elapsedSinceLastMs) / 1000.0)
+
+        let dispatchWrite: @Sendable () -> Void = { [weak self] in
+            guard let self else { return }
+            guard let curPeripheral = self.activePeripheral,
+                  let curTx = self.writeCharacteristic,
+                  curPeripheral.state == .connected else {
+                self.isCommandInFlight = false
+                next.continuation.resume(throwing: TransportError.adapterNotConnected)
+                self.pumpNextCommandIfIdle()
+                return
+            }
+
+            self.responseBuffer = ""
+            self.activeCommandContinuation = next.continuation
+
+            let timeoutItem = DispatchWorkItem { [weak self] in
+                guard let self, let pending = self.activeCommandContinuation else { return }
+                self.activeCommandContinuation = nil
+                self.isCommandInFlight = false
+                self.lastCommandCompletionTime = Date()
+                pending.resume(throwing: TransportError.timeout(command: next.command, timeoutSec: next.timeoutSec))
+                self.pumpNextCommandIfIdle()
+            }
+            self.commandTimeoutWorkItem = timeoutItem
+            self.queue.asyncAfter(deadline: .now() + next.timeoutSec, execute: timeoutItem)
+
+            let chunkSize = max(20, self.maxWriteLength)
+            var offset = 0
+            var chunkIndex = 0
+            while offset < payload.count {
+                let end = min(payload.count, offset + chunkSize)
+                let chunk = payload.subdata(in: offset..<end)
+                if chunkIndex > 0 {
+                    // Pausa 8 ms tra chunk consecutivi per non saturare buffer UART dei cloni ELM/KONNWEI
+                    Thread.sleep(forTimeInterval: 0.008)
+                }
+                curPeripheral.writeValue(chunk, for: curTx, type: self.activeWriteType)
+                offset = end
+                chunkIndex += 1
+            }
+        }
+
+        if guardDelaySec > 0.001 {
+            queue.asyncAfter(deadline: .now() + guardDelaySec, execute: dispatchWrite)
+        } else {
+            dispatchWrite()
         }
     }
 
     private func cleanupConnection(notifyDisconnected: Bool) {
         writeCharacteristic = nil
         notifyCharacteristic = nil
-        activePeripheral = nil
+        if userInitiatedDisconnect {
+            activePeripheral = nil
+        }
         commandTimeoutWorkItem?.cancel()
         commandTimeoutWorkItem = nil
-        if let pendingCmd = commandContinuation {
-            commandContinuation = nil
+        isCommandInFlight = false
+
+        if let pendingCmd = activeCommandContinuation {
+            activeCommandContinuation = nil
             pendingCmd.resume(throwing: TransportError.disconnectedDuringTransfer("Collegamento BLE chiuso"))
+        }
+        let queued = pendingCommandQueue
+        pendingCommandQueue.removeAll()
+        for item in queued {
+            item.continuation.resume(throwing: TransportError.disconnectedDuringTransfer("Collegamento BLE chiuso"))
         }
         if let pendingConn = connectContinuation {
             connectContinuation = nil
@@ -155,6 +242,36 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
         if notifyDisconnected {
             bleCont.yield(.disconnected)
         }
+    }
+
+    private func scheduleAutomaticReconnect(reason: String) {
+        guard !userInitiatedDisconnect,
+              centralManager.state == .poweredOn,
+              let adapterId = lastTargetAdapterId,
+              let peripheral = peripheralsById[adapterId] ?? activePeripheral else {
+            bleCont.yield(.disconnected)
+            return
+        }
+
+        let delays: [TimeInterval] = [1.0, 2.5, 5.0]
+        guard reconnectAttempt < delays.count else {
+            bleCont.yield(.failed("Riconnessione automatica fallita dopo 3 tentativi (\(reason))"))
+            return
+        }
+
+        reconnectAttempt += 1
+        let attempt = reconnectAttempt
+        let delay = delays[attempt - 1]
+        bleCont.yield(.reconnecting(attempt: attempt, reason: reason))
+
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.userInitiatedDisconnect else { return }
+            self.activePeripheral = peripheral
+            peripheral.delegate = self
+            self.centralManager.connect(peripheral, options: nil)
+        }
+        reconnectWorkItem = work
+        queue.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private static func mapState(_ state: CBManagerState) -> PhoneBluetoothState {
@@ -209,6 +326,7 @@ extension CoreBluetoothELMTransport: CBCentralManagerDelegate {
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        reconnectAttempt = 0
         bleCont.yield(.discoveringServices)
         let uuids = GATTProfileRegistry.scanServiceUUIDStrings.map { CBUUID(string: $0) }
         peripheral.discoverServices(uuids)
@@ -216,17 +334,23 @@ extension CoreBluetoothELMTransport: CBCentralManagerDelegate {
 
     public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         let reason = error?.localizedDescription ?? "Connessione rifiutata dalla periferica"
-        bleCont.yield(.failed(reason))
         if let pending = connectContinuation {
             connectContinuation = nil
+            bleCont.yield(.failed(reason))
             pending.resume(throwing: TransportError.gattVerificationFailed(reason))
+        } else {
+            scheduleAutomaticReconnect(reason: reason)
         }
     }
 
     public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        let reason = error?.localizedDescription ?? "Disconnesso"
-        bleCont.yield(.reconnecting(attempt: 1, reason: reason))
+        let reason = error?.localizedDescription ?? "Collegamento BLE interrotto"
         cleanupConnection(notifyDisconnected: false)
+        if userInitiatedDisconnect {
+            bleCont.yield(.disconnected)
+        } else {
+            scheduleAutomaticReconnect(reason: reason)
+        }
     }
 }
 
@@ -239,7 +363,6 @@ extension CoreBluetoothELMTransport: CBPeripheralDelegate {
             return
         }
         guard let services = peripheral.services, !services.isEmpty else {
-            // Fallback: scopri tutti i servizi se i filtri noti non hanno restituito nulla
             peripheral.discoverServices(nil)
             return
         }
@@ -280,7 +403,7 @@ extension CoreBluetoothELMTransport: CBPeripheralDelegate {
             }
         }
 
-        if let rx = notifyCharacteristic, let tx = writeCharacteristic, let pending = connectContinuation {
+        if let rx = notifyCharacteristic, let tx = writeCharacteristic {
             activeWriteType = tx.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
             maxWriteLength = peripheral.maximumWriteValueLength(for: activeWriteType)
             let report = GATTVerificationReport(
@@ -294,9 +417,11 @@ extension CoreBluetoothELMTransport: CBPeripheralDelegate {
                 writeTypeDescription: activeWriteType == .withoutResponse ? ".withoutResponse" : ".withResponse",
                 maxWriteLength: maxWriteLength
             )
-            connectContinuation = nil
             bleCont.yield(.connected(report))
-            pending.resume(returning: report)
+            if let pending = connectContinuation {
+                connectContinuation = nil
+                pending.resume(returning: report)
+            }
         }
     }
 
@@ -309,10 +434,13 @@ extension CoreBluetoothELMTransport: CBPeripheralDelegate {
             responseBuffer = ""
             commandTimeoutWorkItem?.cancel()
             commandTimeoutWorkItem = nil
-            if let pending = commandContinuation {
-                commandContinuation = nil
+            isCommandInFlight = false
+            lastCommandCompletionTime = Date()
+            if let pending = activeCommandContinuation {
+                activeCommandContinuation = nil
                 pending.resume(returning: full)
             }
+            pumpNextCommandIfIdle()
         }
     }
 }

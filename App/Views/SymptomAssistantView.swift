@@ -16,6 +16,40 @@ struct SymptomAssistantView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Stato Termico & Pagella Salute Stelvio (1-Tap)") {
+                    HStack {
+                        Image(systemName: viewModel.dpfRegenSnapshot.isRegenerating ? "flame.fill" : (viewModel.thermalCooldown.safeToShutdown ? "checkmark.shield" : "thermometer.high"))
+                            .foregroundStyle(viewModel.dpfRegenSnapshot.isRegenerating ? .red : (viewModel.thermalCooldown.safeToShutdown ? .green : .orange))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(viewModel.dpfRegenSnapshot.phase.labelIt).font(.subheadline.bold())
+                            Text(viewModel.thermalCooldown.headlineIt).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if let health = viewModel.healthReport {
+                        HStack {
+                            Text("Indice Salute Generale").font(.subheadline.bold())
+                            Spacer()
+                            Text("\(health.overallScore)/100")
+                                .font(.headline.monospacedDigit())
+                                .foregroundStyle(health.overallScore >= 85 ? .green : (health.overallScore >= 60 ? .orange : .red))
+                        }
+                        ForEach(health.subsystems) { sub in
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text(sub.nameIt).font(.caption.bold())
+                                    Spacer()
+                                    Text(sub.status.rawValue)
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(sub.status == .optimal ? .green : (sub.status == .critical ? .red : .orange))
+                                }
+                                Text(sub.summaryIt).font(.caption2)
+                                Text(sub.measuredDetailIt).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
                 Section("Scenario Sintomatico") {
                     Picker("Sintomo da valutare", selection: $viewModel.selectedSymptomFocus) {
                         ForEach(scenarios, id: \.id) { s in

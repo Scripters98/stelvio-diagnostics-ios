@@ -9,8 +9,10 @@ Legenda rigorosa degli stati reali alla data corrente (`2026-11-27`):
 |---|:---:|:---:|:---:|:---:|:---:|---|
 | **Stelvio 2.2 JTDm 210 CV Euro 6b (NSC) `10SW021276` / `10SW043727`** | Sì | Sì | Sì | Sì | In attesa | Richiede collegamento iPhone + KONNWEI in presa OBD |
 | **Stelvio 2.2 JTDm Euro 6d (AdBlue SCR Continental)** | Sì (MES 5.5) | Scheletro catalogo (`notApplicableVariant` su E6b) | No | No | No | Non applicabile all'esemplare Euro 6b NSC; per E6d servono DID/ODX DCU Continental |
-| **Trasporto BLE CoreBluetooth (profilo GATT `FFF0/FFF1/FFF2` + fallback)** | Sì | Sì | N/A | Compilato SDK macOS/iOS (`0 errori`) | In attesa | Prova GATT su adattatore reale (verifica sigle etichetta + servizio esposto) |
+| **Trasporto BLE CoreBluetooth (Coda seriale + Auto-Reconnect + Profilo Bus > 200 ms)** | Sì | Sì (`ATST64` init + escalation `96/FF` + guard pacing) | Sì (simulato 240 ms) | Sì (`9/9` test CLI) | In attesa | Verifica prova GATT e latenze reali con KONNWEI inserito in presa OBD |
 | **ELM327 29-bit CAN (`ATSP7`, `18DA10F1`→`18DAF110`) & ISO-TP Multi-Frame** | Sì | Sì | Sì | Sì (inclusi troncati/frammentati) | In attesa | Prova latenza/Hz reali con 1..15 PID su vettura |
+| **Notifiche Rigenerazione DPF Push iOS + Cooldown Turbina + Pagella Salute 0–100** | Sì | Sì (`DPFRegenMonitor`, `UNUserNotificationCenter`, Background BLE) | Sì (Esempio 4 Replay) | Sì | In attesa | Richiede attivazione permessi Notifiche su iPhone alla prima apertura |
+| **Condivisione Contesto AI (`llms.txt` + JSON Strutturato + Appunti 1-Tap)** | Sì | Sì (`LLMDiagnosticExporter`) | Sì | Sì (VIN oscurato) | Pronta | Già utilizzabile su tutte le sessioni salvate o in corso |
 | **ECM (`18DA10F1`) — Lettura Identità (`22F187/F190/F194`) & Diagnostica File `.bin`** | Sì | Sì | Sì | Sì | In attesa | Nota su disallineamento EEPROM (`10SW021276`) vs Flash (`10SW043727`) già gestita |
 | **ECM (`18DA10F1`) — Lettura DTC `$19 02` & OBD `$03/$07` + Freeze Frame** | Sì | Sì | Sì | Sì | In attesa | Test con eventuale guasto reale o pendente |
 | **ECM (`18DA10F1`) — Dati Live Verificati (103 param.: Iniezione 5 stadi, Turbo, DPF, Olio, Scatola Nera)** | Sì (ROM `10SW043727`) | Sì | Sì | Sì | In attesa | Ottimizzazione `' 1'` su Single-Frame + scheduler 3 livelli; verifica scala `2218AA` vs Launch su auto |

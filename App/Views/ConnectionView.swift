@@ -117,6 +117,39 @@ struct ConnectionView: View {
                     TextField("VIN locale (oscurato negli export)", text: $viewModel.localVIN)
                         .textInputAutocapitalization(.characters)
                 }
+
+                Section("Ottimizzazione Bus Lento (> 200 ms) & Avvisi Guida") {
+                    Picker("Profilo timing OBD/CAN", selection: $viewModel.busTimingProfile) {
+                        ForEach(OBDBusTimingProfile.allCases, id: \.self) { p in
+                            Text(p.rawValue).tag(p)
+                        }
+                    }
+                    .onChange(of: viewModel.busTimingProfile) { _, newProfile in
+                        viewModel.updateBusTimingProfile(newProfile)
+                    }
+
+                    if let timing = viewModel.busTimingSnapshot {
+                        Text(timing.statusNoteIt)
+                            .font(.caption)
+                            .foregroundStyle(timing.isSlowBusDetected ? .orange : .green)
+                        LabeledContent("Timeout ELM ATST / Host", value: "\(timing.currentATSTHex) (\(timing.currentATSTMs) ms) · Host \(String(format: "%.1fs", timing.hostTimeoutSec))")
+                            .font(.caption2)
+                        LabeledContent("Soglia campione 'Scaduto'", value: String(format: "%.1f s (escalation: %d)", timing.dynamicStaleThresholdSec, timing.slowBusEscalations))
+                            .font(.caption2)
+                    }
+
+                    Toggle("Notifiche Push avvio/fine rigenerazione DPF", isOn: $viewModel.enableRegenNotifications)
+                    Toggle("Avviso vocale italiano via Bluetooth auto", isOn: $viewModel.enableVoiceRegenAlerts)
+                    Toggle("Mantieni schermo attivo durante la guida", isOn: $viewModel.keepScreenAwake)
+                        .onChange(of: viewModel.keepScreenAwake) { _, val in
+                            IOSRegenNotificationManager.shared.setKeepScreenAwake(val)
+                        }
+
+                    Button("Prova Notifica Rigenerazione DPF") {
+                        viewModel.simulateRegenNotificationTest()
+                    }
+                    .font(.caption)
+                }
             }
             .navigationTitle("Connessione OBD")
         }

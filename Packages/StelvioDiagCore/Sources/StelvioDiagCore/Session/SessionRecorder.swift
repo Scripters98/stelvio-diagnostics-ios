@@ -15,6 +15,10 @@ public struct RecordedSession: Codable, Sendable, Equatable, Identifiable {
     public var samples: [SamplePoint]
     public var channelHealthSnapshot: [ChannelHealth]
     public var analysisResults: [SymptomAnalysisResult]
+    public var imaRecords: [InjectorIMARecord]
+    public var flightRecorder: ECUFlightRecorderSnapshot?
+    public var regenEventsLog: [String]
+    public var healthReport: VehicleHealthReport?
 
     public init(
         id: String = UUID().uuidString,
@@ -30,7 +34,11 @@ public struct RecordedSession: Codable, Sendable, Equatable, Identifiable {
         markers: [ReplayMarker] = [],
         samples: [SamplePoint] = [],
         channelHealthSnapshot: [ChannelHealth] = [],
-        analysisResults: [SymptomAnalysisResult] = []
+        analysisResults: [SymptomAnalysisResult] = [],
+        imaRecords: [InjectorIMARecord] = [],
+        flightRecorder: ECUFlightRecorderSnapshot? = nil,
+        regenEventsLog: [String] = [],
+        healthReport: VehicleHealthReport? = nil
     ) {
         self.id = id
         self.titleIt = titleIt
@@ -46,6 +54,39 @@ public struct RecordedSession: Codable, Sendable, Equatable, Identifiable {
         self.samples = samples
         self.channelHealthSnapshot = channelHealthSnapshot
         self.analysisResults = analysisResults
+        self.imaRecords = imaRecords
+        self.flightRecorder = flightRecorder
+        self.regenEventsLog = regenEventsLog
+        self.healthReport = healthReport
+    }
+
+    // Retrocompatibilità Codable con sessioni salvate prima della v1.2
+    enum CodingKeys: String, CodingKey {
+        case id, titleIt, createdAt, isExampleReplay, vehicleModel, variantId, vin, adapterName
+        case ecuIdentities, dtcs, markers, samples, channelHealthSnapshot, analysisResults
+        case imaRecords, flightRecorder, regenEventsLog, healthReport
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        titleIt = try c.decode(String.self, forKey: .titleIt)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        isExampleReplay = try c.decode(Bool.self, forKey: .isExampleReplay)
+        vehicleModel = try c.decode(String.self, forKey: .vehicleModel)
+        variantId = try c.decode(String.self, forKey: .variantId)
+        vin = try c.decode(String.self, forKey: .vin)
+        adapterName = try c.decode(String.self, forKey: .adapterName)
+        ecuIdentities = try c.decode([ECUIdentity].self, forKey: .ecuIdentities)
+        dtcs = try c.decode([DTCRecord].self, forKey: .dtcs)
+        markers = try c.decodeIfPresent([ReplayMarker].self, forKey: .markers) ?? []
+        samples = try c.decodeIfPresent([SamplePoint].self, forKey: .samples) ?? []
+        channelHealthSnapshot = try c.decodeIfPresent([ChannelHealth].self, forKey: .channelHealthSnapshot) ?? []
+        analysisResults = try c.decodeIfPresent([SymptomAnalysisResult].self, forKey: .analysisResults) ?? []
+        imaRecords = try c.decodeIfPresent([InjectorIMARecord].self, forKey: .imaRecords) ?? []
+        flightRecorder = try c.decodeIfPresent(ECUFlightRecorderSnapshot.self, forKey: .flightRecorder)
+        regenEventsLog = try c.decodeIfPresent([String].self, forKey: .regenEventsLog) ?? []
+        healthReport = try c.decodeIfPresent(VehicleHealthReport.self, forKey: .healthReport)
     }
 }
 

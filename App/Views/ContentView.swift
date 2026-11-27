@@ -14,8 +14,36 @@ struct ContentView: View {
                     Spacer()
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.vertical, 6)
                 .background(Color.orange.opacity(0.2))
+                .foregroundStyle(.orange)
+            }
+
+            if viewModel.dpfRegenSnapshot.isRegenerating {
+                HStack(spacing: 8) {
+                    Image(systemName: "flame.fill")
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(String(format: "RIGENERAZIONE DPF IN CORSO · %.0f%%", viewModel.dpfRegenSnapshot.progressPct))
+                            .font(.caption.bold())
+                        Text("T.DPF: \(viewModel.dpfRegenSnapshot.dpfTempUpC.map { String(format: "%.0f°C", $0) } ?? "-") · Fuliggine: \(viewModel.dpfRegenSnapshot.sootGrams.map { String(format: "%.1fg", $0) } ?? "-") · Evitare spegnimento")
+                            .font(.caption2)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.red.opacity(0.85))
+                .foregroundStyle(.white)
+            } else if !viewModel.thermalCooldown.safeToShutdown {
+                HStack(spacing: 8) {
+                    Image(systemName: "thermometer.high")
+                    Text(viewModel.thermalCooldown.headlineIt)
+                        .font(.caption2.bold())
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Color.yellow.opacity(0.25))
                 .foregroundStyle(.orange)
             }
 
