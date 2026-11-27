@@ -125,7 +125,7 @@ public enum LLMDiagnosticExporter {
 
         out += "\n## 7. Statistiche Parametri Campionati (`KOEO / Min / Media / P95 / Max / Ultimo`)\n"
         let grouped = Dictionary(grouping: session.samples, by: \.parameterId)
-        let summaries = buildSummaries(grouped: grouped, parametersById: parametersById)
+        let summaries = buildSummaries(grouped: grouped, parametersById: parametersById, engineOff: EngineOffSampling.values(in: session.samples))
         out += "| Parametro | ECU | Servizio | Natura | KOEO | Min | Media | P95 | Max | Ultimo | Unità |\n"
         out += "|---|---|---|---|---:|---:|---:|---:|---:|---:|---|\n"
         for s in summaries {
@@ -171,7 +171,7 @@ public enum LLMDiagnosticExporter {
         redactPersonalData: Bool = true
     ) -> String {
         let grouped = Dictionary(grouping: session.samples, by: \.parameterId)
-        let summaries = buildSummaries(grouped: grouped, parametersById: parametersById)
+        let summaries = buildSummaries(grouped: grouped, parametersById: parametersById, engineOff: EngineOffSampling.values(in: session.samples))
         let payload = AIJSONPayload(
             schema: "stelvio.diag.llms-context.v1",
             exportedAtISO8601: ISO8601DateFormatter().string(from: Date()),
@@ -209,7 +209,8 @@ public enum LLMDiagnosticExporter {
 
     private static func buildSummaries(
         grouped: [String: [SamplePoint]],
-        parametersById: [String: ParameterDefinition]
+        parametersById: [String: ParameterDefinition],
+        engineOff: [String: Double]
     ) -> [AIJSONPayload.ParameterSummary] {
         grouped.keys.sorted().map { paramId in
             let pts = (grouped[paramId] ?? []).sorted { $0.elapsedSec < $1.elapsedSec }
@@ -218,7 +219,7 @@ public enum LLMDiagnosticExporter {
             let sortedVals = vals.sorted()
             let p95 = sortedVals.isEmpty ? nil : sortedVals[min(sortedVals.count - 1, Int(Double(sortedVals.count) * 0.95))]
             let avg = vals.isEmpty ? nil : (vals.reduce(0, +) / Double(vals.count))
-            let koeo = pts.first(where: { $0.elapsedSec <= 0.5 && $0.value != nil })?.value
+            let koeo = engineOff[paramId]
             return AIJSONPayload.ParameterSummary(
                 id: paramId,
                 nameIt: p?.nameIt ?? paramId,

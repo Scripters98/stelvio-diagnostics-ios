@@ -157,6 +157,7 @@ final class AppViewModel: ObservableObject {
     private var setupTask: Task<Void, Never>?
     private var dtcTask: Task<Void, Never>?
     private var pollingTask: Task<Void, Never>?
+    private var recentHealthSamples: [String: SamplePoint] = [:]
     private var sessionStartDate: Date = Date()
     private var pollCycleIndex: Int = 0
     private var dpfRegenMonitor = DPFRegenMonitor()
@@ -275,6 +276,7 @@ final class AppViewModel: ObservableObject {
         invalidateDriver()
         activeReplayTemplate = nil
         gattReport = nil
+        recentHealthSamples.removeAll()
         latestSamples = [:]
         saveStatus = nil
         sampleHistory = []
@@ -493,6 +495,7 @@ final class AppViewModel: ObservableObject {
             let samples = await driver.pollParameters(paramsToRead, sessionStart: sessionStartDate, totalChannelCount: paramsToRead.count)
             guard !Task.isCancelled else { return }
             for s in samples {
+                if s.value != nil && s.freshness == .fresh { recentHealthSamples[s.parameterId] = s }
                 latestSamples[s.parameterId] = s
                 sampleHistory.append(s)
             }
@@ -552,7 +555,8 @@ final class AppViewModel: ObservableObject {
                 guard !Task.isCancelled else { return }
                 pollCycleIndex += 1
                 for s in batch {
-                    latestSamples[s.parameterId] = s
+                    if s.value != nil && s.freshness == .fresh { recentHealthSamples[s.parameterId] = s }
+                latestSamples[s.parameterId] = s
                     if isRecording {
                         sampleHistory.append(s)
                     }
@@ -637,11 +641,10 @@ final class AppViewModel: ObservableObject {
                 latestMap[id] = val
             }
         }
-        var koeoMap: [String: Double] = [:]
-        for sample in sampleHistory where sample.elapsedSec <= 0.5 {
-            if let val = sample.value, koeoMap[sample.parameterId] == nil {
-                koeoMap[sample.parameterId] = val
-            }
+        let koeoMap = EngineOffSampling.values(in: sampleHistory)
+        let now = Date()
+        let healthValues = recentHealthSamples.compactMapValues { sample in
+            now.timeIntervalSince(sample.timestamp) <= 15 ? sample.value : nil
         }
         activeSymptomAnalyses = SymptomDiagnosticEngine.analyze(
             variantId: activeReplayTemplate?.vehicleProfile.variantId ?? selectedVariantId,
@@ -651,7 +654,7 @@ final class AppViewModel: ObservableObject {
             symptomFocus: selectedSymptomFocus
         )
         healthReport = VehicleHealthEvaluator.evaluate(
-            latestValues: latestMap,
+            latestValues: healthValues,
             koeoValues: koeoMap,
             dtcs: dtcs,
             ecuStates: stack.ecuStates

@@ -52,6 +52,36 @@ public struct SamplePoint: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// Accetta solo misure comprese fra due letture valide a zero giri.
+public enum EngineOffSampling {
+    public static func values(in samples: [SamplePoint]) -> [String: Double] {
+        var result: [String: Double] = [:]
+        var pending: [String: Double] = [:]
+        var start: Double?
+        for sample in samples.sorted(by: { $0.elapsedSec < $1.elapsedSec }) {
+            if let previous = start, sample.elapsedSec - previous > 15 {
+                start = nil
+                pending.removeAll()
+            }
+            if sample.parameterId == "ecm_rpm" || sample.parameterId == "obd_rpm_010c" {
+                if sample.freshness == .fresh && sample.value == 0 {
+                    if start != nil {
+                        result.merge(pending) { first, _ in first }
+                        result[sample.parameterId] = 0
+                    }
+                    start = sample.elapsedSec
+                } else {
+                    start = nil
+                }
+                pending.removeAll()
+            } else if start != nil, sample.freshness == .fresh, let value = sample.value {
+                pending[sample.parameterId] = value
+            }
+        }
+        return result
+    }
+}
+
 /// Metriche reali di acquisizione per ciascun canale monitorato.
 public struct ChannelHealth: Codable, Sendable, Equatable, Identifiable {
     public var id: String { parameterId }

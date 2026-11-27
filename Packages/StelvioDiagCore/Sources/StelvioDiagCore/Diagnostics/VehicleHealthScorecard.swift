@@ -220,7 +220,10 @@ public enum VehicleHealthEvaluator {
         let totalPenalty = items.reduce(0) { $0 + $1.scoreImpact }
         let score = max(0, min(100, 100 - totalPenalty))
         let headline: String
-        if score >= 85 {
+        let evaluated = items.filter { $0.status != .unavailable }.count
+        if evaluated < 5 {
+            headline = "Valutazione parziale: sottosistemi con dati disponibili \(evaluated)/5. Il punteggio riguarda i dati acquisiti."
+        } else if score >= 85 {
             headline = "Stato vettura buono (\(score)/100): nessuna criticità immediata."
         } else if score >= 60 {
             headline = "Attenzione consigliata (\(score)/100): verifiche mirate su alcuni sottosistemi."
