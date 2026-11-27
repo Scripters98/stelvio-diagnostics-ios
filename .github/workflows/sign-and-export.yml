@@ -73,7 +73,7 @@ jobs:
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security import "$CERTIFICATE_PATH" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
           security list-keychains -d user -s "$KEYCHAIN_PATH"
 
           PROFILE_DIR="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
@@ -84,6 +84,8 @@ jobs:
           APP_ID_FULL=$(security cms -D -i "$PP_PATH" | plutil -extract Entitlements.application-identifier raw -)
           BUNDLE_FROM_PROFILE="${APP_ID_FULL#*.}"
 
+          echo "::add-mask::$PROFILE_NAME"
+          echo "::add-mask::$PROFILE_UUID"
           cp "$PP_PATH" "$PROFILE_DIR/$PROFILE_UUID.mobileprovision"
           echo "PROFILE_UUID=$PROFILE_UUID" >> $GITHUB_ENV
           echo "PROFILE_NAME=$PROFILE_NAME" >> $GITHUB_ENV

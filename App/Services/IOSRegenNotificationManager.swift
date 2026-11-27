@@ -17,8 +17,13 @@ final class IOSRegenNotificationManager: NSObject, UNUserNotificationCenterDeleg
 
     func requestAuthorizationIfNeeded() async -> Bool {
         let center = UNUserNotificationCenter.current()
-        let settings = await center.notificationSettings()
-        if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
+        let isAuthorized = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            center.getNotificationSettings { settings in
+                let status = settings.authorizationStatus
+                continuation.resume(returning: status == .authorized || status == .provisional)
+            }
+        }
+        if isAuthorized {
             return true
         }
         return (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
