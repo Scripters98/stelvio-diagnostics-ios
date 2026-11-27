@@ -35,24 +35,8 @@ struct LiveTelemetryView: View {
                 }
             }
 
-            if !viewModel.latestSamples.isEmpty || viewModel.isPolling {
-                Section(viewModel.stack.isReplayMode || viewModel.activeReplayTemplate != nil ? "Valori del replay" : (viewModel.isPolling ? "Lettura in corso" : "Ultima lettura")) {
-                    ForEach(viewModel.selectedParameters) { p in
-                        NavigationLink {
-                            ParameterReadingView(viewModel: viewModel, parameter: p)
-                        } label: {
-                            MetricRow(parameter: p, sample: viewModel.latestSamples[p.id],
-                                      health: viewModel.channelHealth[p.id],
-                                      threshold: viewModel.busTimingSnapshot?.dynamicStaleThresholdSec ?? 3.5,
-                                      live: viewModel.isPolling && !viewModel.stack.isReplayMode)
-                        }
-                    }
-                }
-            } else if viewModel.selectedParameterIds.isEmpty {
-                Text("Scegli almeno un parametro per iniziare.").foregroundStyle(.secondary)
-            }
             if viewModel.sessionReady || !viewModel.sampleHistory.isEmpty {
-                Section("Registrazione") {
+                DisclosureGroup(viewModel.isRecording ? "Registrazione in corso" : "Registrazione") {
                     if viewModel.sessionReady {
                         Button(action: viewModel.toggleRecording) {
                             Label(viewModel.isRecording ? "Termina registrazione" : "Registra campioni",
@@ -86,6 +70,22 @@ struct LiveTelemetryView: View {
                     Text("Uniforme").tag(PollingScheduleMode.uniformEveryCycle)
                 }
                 Toggle("Ottimizza richieste a frame singolo", isOn: $viewModel.useFrameCountOptimization)
+            }
+            if !viewModel.latestSamples.isEmpty || viewModel.isPolling {
+                Section(viewModel.stack.isReplayMode || viewModel.activeReplayTemplate != nil ? "Valori del replay" : (viewModel.isPolling ? "Lettura in corso" : "Ultima lettura")) {
+                    ForEach(viewModel.selectedParameters) { p in
+                        NavigationLink {
+                            ParameterReadingView(viewModel: viewModel, parameter: p)
+                        } label: {
+                            MetricRow(parameter: p, sample: viewModel.latestSamples[p.id],
+                                      health: viewModel.channelHealth[p.id],
+                                      threshold: viewModel.busTimingSnapshot?.dynamicStaleThresholdSec ?? 3.5,
+                                      live: viewModel.isPolling && !viewModel.stack.isReplayMode)
+                        }
+                    }
+                }
+            } else if viewModel.selectedParameterIds.isEmpty {
+                Text("Scegli almeno un parametro per iniziare.").foregroundStyle(.secondary)
             }
         }
         .navigationTitle("Misure")

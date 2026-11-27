@@ -16,15 +16,16 @@ struct GovernanceView: View {
                 Toggle("SDK Partner AutoAuth disponibile (Nord America)", isOn: $viewModel.hasAutoAuthPartnerSDK)
                     .onChange(of: viewModel.hasAutoAuthPartnerSDK) { _, _ in viewModel.evaluateGovernance() }
 
-                HStack {
-                    Button("Simula Accesso Negato") { viewModel.evaluateGovernance(simulatedAutoAuthFailure: "access_denied") }
-                    Button("Simula Scaduto") { viewModel.evaluateGovernance(simulatedAutoAuthFailure: "session_expired") }
-                    Button("Offline") { viewModel.evaluateGovernance(simulatedAutoAuthFailure: "offline") }
+                if viewModel.stack.isReplayMode {
+                    Menu("Simula risposta gateway") {
+                        Button("Accesso negato") { viewModel.evaluateGovernance(simulatedAutoAuthFailure: "access_denied") }
+                        Button("Sessione scaduta") { viewModel.evaluateGovernance(simulatedAutoAuthFailure: "session_expired") }
+                        Button("Servizio offline") { viewModel.evaluateGovernance(simulatedAutoAuthFailure: "offline") }
+                    }
                 }
-                .font(.caption)
             }
 
-            Section("AutoAuth Nord America") {
+            DisclosureGroup("AutoAuth Nord America") {
                 Picker("Mercato di origine", selection: $viewModel.marketOrigin) {
                     ForEach(MarketRegion.allCases, id: \.self) { region in
                         Text(region.rawValue).tag(region)
@@ -85,15 +86,14 @@ struct GovernanceView: View {
                 }
                 .disabled(viewModel.isVerifyingAutoAuth)
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
-                        Button("Simula SDK OK (200 + 67 02)") { viewModel.simulatePartnerSGWHandshake(scenario: "ok_200") }
-                        Button("Simula Negato 401") { viewModel.simulatePartnerSGWHandshake(scenario: "denied_401") }
-                        Button("Simula Scaduto") { viewModel.simulatePartnerSGWHandshake(scenario: "expired_401") }
-                        Button("Simula Offline") { viewModel.simulatePartnerSGWHandshake(scenario: "offline") }
-                        Button("Test KONNWEI") { viewModel.simulatePartnerSGWHandshake(scenario: "konnwei_blocked") }
+                if viewModel.stack.isReplayMode {
+                    Menu("Simula risposta AutoAuth") {
+                        Button("Accesso consentito") { viewModel.simulatePartnerSGWHandshake(scenario: "ok_200") }
+                        Button("Accesso negato") { viewModel.simulatePartnerSGWHandshake(scenario: "denied_401") }
+                        Button("Sessione scaduta") { viewModel.simulatePartnerSGWHandshake(scenario: "expired_401") }
+                        Button("Servizio offline") { viewModel.simulatePartnerSGWHandshake(scenario: "offline") }
+                        Button("Interfaccia non abilitata") { viewModel.simulatePartnerSGWHandshake(scenario: "konnwei_blocked") }
                     }
-                    .font(.caption2)
                 }
 
                 if let status = viewModel.autoAuthLiveStatusIt {
@@ -124,7 +124,7 @@ struct GovernanceView: View {
                 }
             }
 
-            Section("Allineamento PROXI") {
+            DisclosureGroup("Allineamento PROXI") {
                 if let preflight = viewModel.proxiPreflight {
                     LabeledContent("Body Computer (18DA40F1)", value: preflight.bodyComputerReachable ? "Raggiunto" : "Non verificato")
                     LabeledContent("Nodi raggiungibili", value: "\(preflight.reachableNodesCount)/\(preflight.expectedNodesCount)")
@@ -153,7 +153,7 @@ struct GovernanceView: View {
                 }
             }
 
-            Section("Test attuatori") {
+            DisclosureGroup("Test attuatori") {
                 ForEach(ActiveDiagnosticsService.catalog) { test in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
@@ -180,7 +180,7 @@ struct GovernanceView: View {
                 }
             }
 
-            Section("Adattamenti e codifiche (\(AdaptationService.catalog.count))") {
+            DisclosureGroup("Adattamenti e codifiche (\(AdaptationService.catalog.count))") {
                 Toggle("Confermo manualmente esecuzione operazione protetta", isOn: $viewModel.operatorConfirmedProtectedWrite)
 
                 if let outcome = viewModel.lastProtectedOperationOutcomeIt {

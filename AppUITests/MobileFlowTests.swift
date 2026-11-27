@@ -26,6 +26,18 @@ final class MobileFlowTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Sessioni"].exists)
     }
 
+    func testReplayOpensMeasurements() {
+        let app = XCUIApplication()
+        app.launch()
+        app.buttons["Replay offline"].tap()
+        let replay = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Esempio 2")).firstMatch
+        XCTAssertTrue(replay.waitForExistence(timeout: 5))
+        replay.tap()
+        XCTAssertTrue(app.buttons["Avvia lettura"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.navigationBars["Misure"].exists)
+        attach("Misure", app)
+    }
+
     private func attach(_ name: String, _ app: XCUIApplication) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name

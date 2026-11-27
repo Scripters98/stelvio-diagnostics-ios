@@ -8,46 +8,6 @@ struct ModulesDTCView: View {
 
     var body: some View {
         List {
-            Section("Centraline") {
-                ForEach(viewModel.stack.ecuStates) { ecu in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(ecu.shortName).font(.headline)
-                            Text("· \(ecu.nameIt)").font(.subheadline)
-                            Spacer()
-                            Text(ecu.status.labelIt)
-                                .font(.caption.bold())
-                                .foregroundStyle(colorFor(ecu.status))
-                        }
-                        Text("Bus: \(ecu.canBus) · Req \(ecu.requestHeader) → Resp \(ecu.responseHeader)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        if let lat = ecu.averageLatencyMs {
-                            Text(String(format: "Latenza media: %.1f ms", lat))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        if let reason = ecu.failureReasonIt {
-                            Text(reason)
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                        }
-                        if let id = ecu.identity {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Bosch HW: \(id.boschHw ?? "-") · FCA HW: \(id.fcaHw ?? "-")")
-                                Text("SW: \(id.swNumber ?? "-") · CAL: \(id.calNumber ?? "-") · Boot: \(id.bootSoftware ?? "-")")
-                                if let note = id.notesIt {
-                                    Text(note).foregroundStyle(.orange)
-                                }
-                            }
-                            .font(.caption)
-                            .padding(.top, 2)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-
             Section("Codici guasto") {
                 HStack {
                     Button(viewModel.scanningDTCs ? "Lettura in corso…" : "Leggi guasti") {
@@ -104,7 +64,47 @@ struct ModulesDTCView: View {
                 }
             }
 
-            Section("Codici IMA Iniettori Bosch ($22 3829..382C)") {
+            DisclosureGroup("Centraline") {
+                ForEach(viewModel.stack.ecuStates) { ecu in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(ecu.shortName).font(.headline)
+                            Text("· \(ecu.nameIt)").font(.subheadline)
+                            Spacer()
+                            Text(ecu.status.labelIt)
+                                .font(.caption.bold())
+                                .foregroundStyle(colorFor(ecu.status))
+                        }
+                        Text("Bus: \(ecu.canBus) · Req \(ecu.requestHeader) → Resp \(ecu.responseHeader)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        if let lat = ecu.averageLatencyMs {
+                            Text(String(format: "Latenza media: %.1f ms", lat))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        if let reason = ecu.failureReasonIt {
+                            Text(reason)
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                        if let id = ecu.identity {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Bosch HW: \(id.boschHw ?? "-") · FCA HW: \(id.fcaHw ?? "-")")
+                                Text("SW: \(id.swNumber ?? "-") · CAL: \(id.calNumber ?? "-") · Boot: \(id.bootSoftware ?? "-")")
+                                if let note = id.notesIt {
+                                    Text(note).foregroundStyle(.orange)
+                                }
+                            }
+                            .font(.caption)
+                            .padding(.top, 2)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+
+            DisclosureGroup("Codici iniettori") {
                 if viewModel.imaRecords.isEmpty {
                     Text("Connetti la ECU o attiva un Replay per leggere i codici IMA e le correzioni per cilindro.")
                         .font(.caption)
@@ -146,7 +146,7 @@ struct ModulesDTCView: View {
             }
 
             if let fr = viewModel.flightRecorder {
-                Section("Scatola Nera EDC17C69 (Storico & Contatori)") {
+                DisclosureGroup("Storico motore") {
                     LabeledContent("Odometro ECU (222001)", value: fr.ecuOdometerKm.map { String(format: "%.1f km", $0) } ?? "N/D")
                     LabeledContent("Ultima Programmazione (222002)", value: fr.lastProgrammingOdometerKm.map { String(format: "%.1f km", $0) } ?? "N/D")
                     LabeledContent("Contatore Flash (222003)", value: fr.programmingCounter.map(String.init) ?? "N/D")
@@ -157,7 +157,7 @@ struct ModulesDTCView: View {
                 .font(.caption)
             }
 
-            Section("PID OBD Standard Dichiarati dalla ECU ($01 00/20/40)") {
+            DisclosureGroup("PID supportati") {
                 if viewModel.supportedStandardPIDs.isEmpty {
                     Text("Esegui la connessione o un Replay per interrogare i bitmask SAE J1979.")
                         .font(.caption)
@@ -168,7 +168,7 @@ struct ModulesDTCView: View {
                 }
             }
 
-            Section("Ispezione File ECU Locale (.bin / .xdf / .a2l / .odx)") {
+            DisclosureGroup("File centralina") {
                 Button("Scegli file ECU locale (sola lettura)") {
                     showFileImporter = true
                 }

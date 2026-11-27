@@ -579,7 +579,7 @@ final class AppViewModel: ObservableObject {
         isRecording.toggle()
         if isRecording {
             if sampleHistory.isEmpty { sessionStartDate = Date() }
-            if !isPolling && !stack.isReplayMode {
+            if !isPolling {
                 startPolling()
             }
         }
@@ -644,7 +644,7 @@ final class AppViewModel: ObservableObject {
             }
         }
         activeSymptomAnalyses = SymptomDiagnosticEngine.analyze(
-            variantId: selectedVariantId,
+            variantId: activeReplayTemplate?.vehicleProfile.variantId ?? selectedVariantId,
             dtcs: dtcs,
             latestValues: latestMap,
             koeoValues: koeoMap,
@@ -707,7 +707,7 @@ final class AppViewModel: ObservableObject {
     func evaluateGovernance(simulatedAutoAuthFailure: String? = nil) {
         let trimmedSerial = autoAuthToolSerial.trimmingCharacters(in: .whitespacesAndNewlines)
         let ctx = SGWAssessmentContext(
-            modelYear: vehicleModelYear,
+            modelYear: stack.isReplayMode ? (activeReplayTemplate?.vehicleProfile.modelYear ?? vehicleModelYear) : vehicleModelYear,
             marketOrigin: marketOrigin,
             countryOfUse: countryOfUse,
             sgwBypassInstalled: sgwBypassNote,
