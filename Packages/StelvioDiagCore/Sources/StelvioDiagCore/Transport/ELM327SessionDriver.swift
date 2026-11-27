@@ -329,6 +329,18 @@ public actor ELM327SessionDriver {
         return samples
     }
 
+    /// Invia un comando UDS/OBD esadecimale arbitrario impostando gli header CAN 29-bit target e riassemblando i frame ISO-TP.
+    public func sendRawUDS(
+        requestHeader: String,
+        responseHeader: String?,
+        hexCommand: String,
+        timeoutSec: TimeInterval = 2.0
+    ) async throws -> [ReassembledISOTPMessage] {
+        try await setTargetHeaders(requestHeader: requestHeader, responseHeader: responseHeader)
+        let raw = try await transport.sendCommand(hexCommand, timeoutSec: timeoutSec)
+        return ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: responseHeader ?? "18DAF110")
+    }
+
     private func setTargetHeaders(requestHeader: String, responseHeader: String?) async throws {
         if currentHeader != requestHeader {
             let clean6 = requestHeader.count == 8 ? String(requestHeader.dropFirst(2)) : requestHeader

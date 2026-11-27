@@ -51,6 +51,17 @@ final class AppViewModel: ObservableObject {
     @Published var hasAutoAuthPartnerSDK: Bool = false
     @Published var operatorConfirmedProtectedWrite: Bool = false
 
+    // AutoAuth Nord America Tool Partner SDK & Verificatore API
+    @Published var autoAuthToolManufacturer: String = "KONNWEI"
+    @Published var autoAuthToolModel: String = "BLE 5.0"
+    @Published var autoAuthToolSerial: String = ""
+    @Published var autoAuthPartnerBaseURL: String = ""
+    @Published var autoAuthClientId: String = ""
+    @Published var autoAuthEligibility: AutoAuthEligibilityReport?
+    @Published var autoAuthTraces: [AutoAuthAPICallTrace] = []
+    @Published var autoAuthLiveStatusIt: String?
+    @Published var isVerifyingAutoAuth: Bool = false
+
     @Published var sgwState: SGWUnlockState = .lockedReadOnlyPermitted(reasonIt: "Verifica in attesa")
     @Published var proxiPreflight: ProxiPreflightReport?
     @Published var lastProtectedOperationOutcomeIt: String?
@@ -67,6 +78,8 @@ final class AppViewModel: ObservableObject {
     private var driver: ELM327SessionDriver?
     private let sessionStore = LocalSessionStore()
     private let sgwManager = SGWManager()
+    private let autoAuthClient = AutoAuthSDKClient()
+    private var cachedAutoAuthRegions: [AutoAuthRegionCompatibility] = (try? AutoAuthSDKClient.loadBundledSnapshot().regions) ?? []
     private let adaptationService = AdaptationService()
     private let proxiService = ProxiAlignmentService()
 
@@ -344,15 +357,30 @@ final class AppViewModel: ObservableObject {
     }
 
     func evaluateGovernance(simulatedAutoAuthFailure: String? = nil) {
+        let trimmedSerial = autoAuthToolSerial.trimmingCharacters(in: .whitespacesAndNewlines)
         let ctx = SGWAssessmentContext(
             modelYear: vehicleModelYear,
             marketOrigin: marketOrigin,
             countryOfUse: countryOfUse,
             sgwBypassInstalled: sgwBypassNote,
             hasOfficialPartnerSDK: hasAutoAuthPartnerSDK,
-            hasOperatorRegistration: false
+            hasOperatorRegistration: false,
+            toolManufacturer: autoAuthToolManufacturer,
+            toolSerialNumber: trimmedSerial.isEmpty ? nil : trimmedSerial
         )
         sgwState = sgwManager.evaluate(context: ctx, simulatedServerFailure: simulatedAutoAuthFailure)
+        let partnerCfg = AutoAuthPartnerConfiguration(
+            partnerBaseURL: URL(string: autoAuthPartnerBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+            clientId: autoAuthClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : autoAuthClientId,
+            toolManufacturer: autoAuthToolManufacturer,
+            toolModel: autoAuthToolModel,
+            toolSerialNumber: trimmedSerial.isEmpty ? nil : trimmedSerial
+        )
+        autoAuthEligibility = autoAuthClient.evaluateEligibility(
+            context: ctx,
+            config: partnerCfg,
+            regions: cachedAutoAuthRegions
+        )
         if let modules = catalog?.modules {
             let v = latestSamples["ecm_voltage_internal"]?.value ?? gattReport.flatMap { _ in stack.elmInterpreter.isUsable ? 12.6 : nil }
             let rpm = latestSamples["ecm_rpm"]?.value
@@ -363,6 +391,111 @@ final class AppViewModel: ObservableObject {
                 voltageV: v,
                 rpm: rpm
             )
+        }
+    }
+
+    /// Verifica live gli endpoint CORS pubblici AutoAuth (`getRegionOemToolCompatibility` e `getUIConfigs`).
+    func verifyAutoAuthPublicAPI() {
+        isVerifyingAutoAuth = true
+        Task {
+            let result = await autoAuthClient.verifyPublicEndpointsLive()
+            self.cachedAutoAuthRegions = result.regions
+            self.autoAuthTraces = result.traces
+            self.autoAuthLiveStatusIt = result.usedFallbackSnapshot
+                ? "Rete offline/bloccata: usato snapshot verificato 2026-11-27 (\(result.regions.count) regioni)."
+                : "API pubbliche AutoAuth verificate live (\(result.regions.count) regioni, \(result.uiConfig?.shopMaxValues?.standardMaxTools ?? 0) tool max standard)."
+            self.isVerifyingAutoAuth = false
+            self.evaluateGovernance()
+        }
+    }
+
+    /// Dimostra in modo deterministico l'intero flusso Partner SDK (OAuth2 -> UDS 27 01 -> Cloud Unlock -> UDS 27 02) con Mock URLSession + ReplayTransport.
+    func simulatePartnerSGWHandshake(scenario: String) {
+        isVerifyingAutoAuth = true
+        Task {
+            guard let template = catalog?.replaySessions.first else {
+                isVerifyingAutoAuth = false
+                return
+            }
+            let mockScenario: MockAutoAuthHTTPTransport.Scenario
+            let mfr: String
+            let serial: String?
+            let baseURL: URL?
+            let clientId: String?
+
+            switch scenario {
+            case "ok_200":
+                mockScenario = .successFullUnlock
+                mfr = "Launch"
+                serial = "989190001234"
+                baseURL = URL(string: "https://partner-sandbox.autoauth.invalid")
+                clientId = "demo-partner-client"
+            case "denied_401":
+                mockScenario = .accessDenied401
+                mfr = "Launch"
+                serial = "989190001234"
+                baseURL = URL(string: "https://partner-sandbox.autoauth.invalid")
+                clientId = "demo-partner-client"
+            case "expired_401":
+                mockScenario = .sessionExpiredOnUnlock401
+                mfr = "Launch"
+                serial = "989190001234"
+                baseURL = URL(string: "https://partner-sandbox.autoauth.invalid")
+                clientId = "demo-partner-client"
+            case "offline":
+                mockScenario = .serviceOffline
+                mfr = "Launch"
+                serial = "989190001234"
+                baseURL = URL(string: "https://partner-sandbox.autoauth.invalid")
+                clientId = "demo-partner-client"
+            default: // "konnwei_blocked"
+                mockScenario = .uncertifiedTool403
+                mfr = "KONNWEI"
+                serial = nil
+                baseURL = nil
+                clientId = nil
+            }
+
+            let mockHTTP = MockAutoAuthHTTPTransport(scenario: mockScenario)
+            let sdkClient = AutoAuthSDKClient(publicHTTP: mockHTTP)
+            let replay = ReplayTransport(template: template, faultRules: [
+                .rawOverride(prefix: "1003", rawText: "18DAF1DA 50 03 00 32 01 F4>"),
+                .rawOverride(prefix: "2701", rawText: "18DAF1DA 67 01 DE AD BE EF>"),
+                .rawOverride(prefix: "2702", rawText: "18DAF1DA 67 02>")
+            ])
+            _ = try? await replay.connect(adapterId: "AA-SIM")
+            let drv = ELM327SessionDriver(transport: replay)
+            _ = try? await drv.initializeELM()
+
+            let ctx = SGWAssessmentContext(
+                modelYear: 2019,
+                marketOrigin: .northAmerica,
+                countryOfUse: "USA",
+                hasOfficialPartnerSDK: baseURL != nil,
+                hasOperatorRegistration: true,
+                toolManufacturer: mfr,
+                toolSerialNumber: serial
+            )
+            let cfg = AutoAuthPartnerConfiguration(
+                partnerBaseURL: baseURL,
+                clientId: clientId,
+                toolManufacturer: mfr,
+                toolModel: mfr == "KONNWEI" ? "BLE 5.0" : "X431",
+                toolSerialNumber: serial
+            )
+            let result = await sdkClient.performSGWUnlock(
+                driver: drv,
+                context: ctx,
+                config: cfg,
+                operatorUsername: "tech_demo",
+                operatorPasswordSecret: "demo_secret_never_logged",
+                vin: localVIN
+            )
+            self.sgwState = result.state
+            self.autoAuthTraces = result.traces
+            self.autoAuthEligibility = sdkClient.evaluateEligibility(context: ctx, config: cfg, regions: self.cachedAutoAuthRegions)
+            self.autoAuthLiveStatusIt = "Simulazione Partner SDK (\(scenario)): \(result.state.labelIt)"
+            self.isVerifyingAutoAuth = false
         }
     }
 

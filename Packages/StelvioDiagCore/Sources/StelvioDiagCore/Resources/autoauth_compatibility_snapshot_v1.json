@@ -1,0 +1,155 @@
+{
+  "snapshotVersion": "1.0.0",
+  "capturedAtUTC": "2026-11-27T14:25:30Z",
+  "verificationMethod": "HTTPS GET CORS pubblico su portale ufficiale AutoAuth (nessun CAPTCHA, nessun bypass autenticazione)",
+  "endpoints": {
+    "regionOemToolCompatibility": "https://te3hog68tb.execute-api.us-west-2.amazonaws.com/dev/ui/getRegionOemToolCompatibility",
+    "uiConfigs": "https://te3hog68tb.execute-api.us-west-2.amazonaws.com/dev/ui/getUIConfigs",
+    "toolPartnerOnboarding": "https://info.autoauth.com/toolvendor/tool-partner-autoauth/",
+    "portalBaseUrl": "https://webapp.autoauth.com"
+  },
+  "awsRequestIds": {
+    "getRegionOemToolCompatibility": "9a484027-8f5d-462f-bfec-3013771447d0",
+    "getUIConfigs": "1a1104fd-ffb8-4578-bc7e-65260d74"
+  },
+  "regions": [
+    {
+      "regionName": "Europe",
+      "toolSupported": [
+        "Snap-on / Sun"
+      ],
+      "supportedOems": [
+        {
+          "oemName": "Nissan",
+          "toolSupported": [
+            "Snap-on / Sun"
+          ],
+          "supportAll": false
+        }
+      ]
+    },
+    {
+      "regionName": "North America",
+      "toolSupported": [
+        "COJALI",
+        "Safelite",
+        "asTech",
+        "Bosch - Heavy Duty Truck",
+        "Topdon",
+        "MAHLE Service Solutions",
+        "iSCAN by Autoland Scientech",
+        "Ateq TPMS Tools LC",
+        "BLCKTEC",
+        "TEXA",
+        "Hyper Tough",
+        "Mac Tools - Heavy Duty Truck",
+        "Launch",
+        "Matco Tools",
+        "Innova Electronics",
+        "Xtooltech Co",
+        "Snap-on",
+        "VDiagtool",
+        "NEXIQ Technologies",
+        "SmartSafe",
+        "EZDS",
+        "Mac Tools",
+        "FCAR",
+        "BluePoint",
+        "Bosch",
+        "Autel US Inc",
+        "Belron",
+        "Mitchell",
+        "Hunter",
+        "THINKCAR",
+        "Harbor Freight",
+        "Opus IVS",
+        "Service Lane eAdvisor",
+        "OTC",
+        "Gearwrench"
+      ],
+      "supportedOems": [
+        {
+          "oemName": "Nissan",
+          "toolSupported": [
+            "Launch",
+            "EZDS",
+            "Matco Tools",
+            "Snap-on",
+            "Autel US Inc",
+            "Harbor Freight",
+            "Bosch",
+            "Belron",
+            "Safelite",
+            "Mac Tools",
+            "Mitchell",
+            "asTech",
+            "Innova Electronics",
+            "THINKCAR",
+            "Topdon",
+            "BLCKTEC",
+            "TEXA",
+            "Xtooltech Co",
+            "VDiagtool",
+            "Gearwrench",
+            "BluePoint",
+            "Hunter"
+          ],
+          "supportAll": false
+        },
+        {
+          "oemName": "Stellantis/FCA",
+          "toolSupported": [],
+          "supportAll": true
+        },
+        {
+          "oemName": "Mercedes-Benz",
+          "toolSupported": [
+            "Snap-on",
+            "Autel US Inc",
+            "Matco Tools",
+            "Harbor Freight",
+            "Opus IVS",
+            "Mac Tools",
+            "Launch"
+          ],
+          "supportAll": false
+        }
+      ]
+    }
+  ],
+  "uiConfig": {
+    "checkBetaCode": 0,
+    "checkInviteCode": 0,
+    "braintreeMode": "production",
+    "baseUrl": "https://webapp.autoauth.com",
+    "busDaysToRespond": 1,
+    "shopMaxValues": {
+      "standardMaxTools": 5,
+      "plusMaxTools": 200,
+      "plusMaxUsers": 200,
+      "standardMaxUsers": 5
+    },
+    "shopBaseValues": {
+      "standardBaseTools": 5,
+      "standardBaseTechCerts": 0,
+      "plusBaseTechCerts": 5,
+      "standardBaseOEMRegions": 1,
+      "plusBaseUsers": 15,
+      "standardBaseUsers": 5,
+      "plusBaseTools": 15,
+      "plusBaseOEMRegions": 1
+    },
+    "prices": {
+      "crmBasicMonthly": 24.5,
+      "standardTechCertAddon": 5.99,
+      "plusUserAddon": 25,
+      "standardUserAddon": 2,
+      "plusTechCertAddon": 5.99,
+      "plusShop": 210,
+      "oemRegionUserUpcharge": 10,
+      "crmUserUpcharge": 4,
+      "oemRegionAddon": 60,
+      "standardShop": 60
+    }
+  }
+}

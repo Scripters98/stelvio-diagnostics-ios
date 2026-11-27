@@ -15,7 +15,7 @@ Applicazione iOS nativa in lingua italiana sviluppata in Swift 6 / SwiftUI / Cor
 
 ## 2. Architettura del Repository
 
-- `Packages/StelvioDiagCore/`: Package Swift 6 multipiattaforma (`iOS 17+`, `macOS 14+`) con tutta la logica diagnostica, riassemblatore ISO-TP (`ISO 15765-4`), driver `CoreBluetooth`, trasporto deterministico `ReplayTransport` con fault-injection, motore sintomi `SymptomDiagnosticEngine`, governance separata (`SGWManager`, `AdaptationService`, `ProxiAlignmentService`), ispettore file ECU locali (`ECUFileInspector`) ed esportatore CSV/Markdown con oscuramento VIN.
+- `Packages/StelvioDiagCore/`: Package Swift 6 multipiattaforma (`iOS 17+`, `macOS 14+`) con logica diagnostica, riassemblatore ISO-TP (`ISO 15765-4`), driver `CoreBluetooth`, trasporto deterministico `ReplayTransport` con fault-injection, motore sintomi `SymptomDiagnosticEngine`, governance separata (`SGWManager`, `AutoAuthSDKClient`, `AdaptationService`, `ProxiAlignmentService`), ispettore file ECU locali (`ECUFileInspector`) ed esportatore CSV/Markdown con oscuramento VIN.
 - `App/`: App iOS SwiftUI (`SwiftUI` + `Charts`, interfaccia in italiano a 6 schede) + `App/Info.plist`.
 - `AppTests/`: Test unitari iOS su `AppViewModel`.
 - `project.yml`: Configurazione **XcodeGen** per generare `StelvioDiag.xcodeproj` in CI.

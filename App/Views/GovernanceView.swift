@@ -25,6 +25,106 @@ struct GovernanceView: View {
                     .font(.caption)
                 }
 
+                Section("1B. SDK AutoAuth Nord America & Verifica API") {
+                    Picker("Mercato di origine", selection: $viewModel.marketOrigin) {
+                        ForEach(MarketRegion.allCases, id: \.self) { region in
+                            Text(region.rawValue).tag(region)
+                        }
+                    }
+                    .onChange(of: viewModel.marketOrigin) { _, _ in viewModel.evaluateGovernance() }
+
+                    HStack {
+                        Text("Produttore Adattatore").font(.caption)
+                        Spacer()
+                        TextField("KONNWEI / Launch / Autel", text: $viewModel.autoAuthToolManufacturer)
+                            .multilineTextAlignment(.trailing)
+                            .font(.caption.monospaced())
+                            .onChange(of: viewModel.autoAuthToolManufacturer) { _, _ in viewModel.evaluateGovernance() }
+                    }
+
+                    HStack {
+                        Text("Seriale VCI AutoAuth").font(.caption)
+                        Spacer()
+                        TextField("Assente su KONNWEI", text: $viewModel.autoAuthToolSerial)
+                            .multilineTextAlignment(.trailing)
+                            .font(.caption.monospaced())
+                            .onChange(of: viewModel.autoAuthToolSerial) { _, _ in viewModel.evaluateGovernance() }
+                    }
+
+                    HStack {
+                        Text("Partner API URL").font(.caption)
+                        Spacer()
+                        TextField("https://... (Tool Partner)", text: $viewModel.autoAuthPartnerBaseURL)
+                            .multilineTextAlignment(.trailing)
+                            .font(.caption.monospaced())
+                            .textInputAutocapitalization(.never)
+                            .onChange(of: viewModel.autoAuthPartnerBaseURL) { _, _ in viewModel.evaluateGovernance() }
+                    }
+
+                    if let elig = viewModel.autoAuthEligibility {
+                        LabeledContent("Regione AutoAuth", value: elig.regionEvaluated)
+                            .font(.caption)
+                        LabeledContent("Stellantis/FCA supportato nella regione", value: elig.isOEMSupportedInRegion ? "Sì (NAFTA)" : "NO (solo Nissan in Europe)")
+                            .font(.caption)
+                        LabeledContent("Strumento certificato AutoAuth", value: elig.isToolManufacturerCertified ? "Sì (\(elig.certifiedNorthAmericaTools.count) partner)" : "NO (\(viewModel.autoAuthToolManufacturer) assente)")
+                            .font(.caption)
+
+                        ForEach(elig.blockingReasonsIt, id: \.self) { reason in
+                            Text("• \(reason)")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+
+                    Button {
+                        viewModel.verifyAutoAuthPublicAPI()
+                    } label: {
+                        HStack {
+                            Image(systemName: "network")
+                            Text(viewModel.isVerifyingAutoAuth ? "Verifica in corso..." : "Verifica Live API Pubbliche AutoAuth")
+                        }
+                    }
+                    .disabled(viewModel.isVerifyingAutoAuth)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            Button("Simula SDK OK (200 + 67 02)") { viewModel.simulatePartnerSGWHandshake(scenario: "ok_200") }
+                            Button("Simula Negato 401") { viewModel.simulatePartnerSGWHandshake(scenario: "denied_401") }
+                            Button("Simula Scaduto") { viewModel.simulatePartnerSGWHandshake(scenario: "expired_401") }
+                            Button("Simula Offline") { viewModel.simulatePartnerSGWHandshake(scenario: "offline") }
+                            Button("Test KONNWEI") { viewModel.simulatePartnerSGWHandshake(scenario: "konnwei_blocked") }
+                        }
+                        .font(.caption2)
+                    }
+
+                    if let status = viewModel.autoAuthLiveStatusIt {
+                        Text(status)
+                            .font(.caption.bold())
+                            .foregroundStyle(.blue)
+                    }
+
+                    ForEach(viewModel.autoAuthTraces) { trace in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(trace.stepNameIt).font(.caption.bold())
+                                Spacer()
+                                Text(trace.httpOrUDSStatus)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(trace.isSuccess ? .green : .orange)
+                            }
+                            Text(trace.methodAndTarget)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                            Text("Req: \(trace.redactedRequestSummary)")
+                                .font(.caption2)
+                            Text("Resp: \(trace.redactedResponseSummary) (\(String(format: "%.0f", trace.latencyMs)) ms)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+
                 Section("2. Allineamento PROXI & Verifica Reti (BCM 949)") {
                     if let preflight = viewModel.proxiPreflight {
                         LabeledContent("Body Computer (18DA40F1)", value: preflight.bodyComputerReachable ? "Raggiunto" : "Non verificato")

@@ -42,6 +42,8 @@ public struct SGWAssessmentContext: Codable, Sendable, Equatable {
     public let sgwBypassInstalled: Bool
     public let hasOfficialPartnerSDK: Bool
     public let hasOperatorRegistration: Bool
+    public let toolManufacturer: String
+    public let toolSerialNumber: String?
 
     public init(
         modelYear: Int,
@@ -49,7 +51,9 @@ public struct SGWAssessmentContext: Codable, Sendable, Equatable {
         countryOfUse: String,
         sgwBypassInstalled: Bool = false,
         hasOfficialPartnerSDK: Bool = false,
-        hasOperatorRegistration: Bool = false
+        hasOperatorRegistration: Bool = false,
+        toolManufacturer: String = "KONNWEI",
+        toolSerialNumber: String? = nil
     ) {
         self.modelYear = modelYear
         self.marketOrigin = marketOrigin
@@ -57,6 +61,8 @@ public struct SGWAssessmentContext: Codable, Sendable, Equatable {
         self.sgwBypassInstalled = sgwBypassInstalled
         self.hasOfficialPartnerSDK = hasOfficialPartnerSDK
         self.hasOperatorRegistration = hasOperatorRegistration
+        self.toolManufacturer = toolManufacturer
+        self.toolSerialNumber = toolSerialNumber
     }
 }
 
@@ -85,10 +91,28 @@ public struct SGWManager: Sendable {
 
         switch context.marketOrigin {
         case .northAmerica:
+            let regions = (try? AutoAuthSDKClient.loadBundledSnapshot().regions) ?? []
+            let partnerConfig = AutoAuthPartnerConfiguration(
+                partnerBaseURL: context.hasOfficialPartnerSDK ? URL(string: "https://partner.example.invalid") : nil,
+                clientId: context.hasOfficialPartnerSDK ? "configured" : nil,
+                toolManufacturer: context.toolManufacturer,
+                toolModel: context.toolManufacturer == "KONNWEI" ? "BLE 5.0" : "VCI",
+                toolSerialNumber: context.toolSerialNumber
+            )
+            let client = AutoAuthSDKClient()
+            let report = client.evaluateEligibility(context: context, config: partnerConfig, regions: regions)
+            if !report.isToolManufacturerCertified {
+                return .autoAuthRequiredMissingPartner(
+                    requirementIt: "Adattatore '\(context.toolManufacturer)' NON certificato tra i \(report.certifiedNorthAmericaTools.count) AutoAuth Tool Partners (manca seriale VCI registrabile e accordo Tool Partner su info.autoauth.com/toolvendor/tool-partner-autoauth/)."
+                )
+            }
             guard context.hasOfficialPartnerSDK else {
                 return .autoAuthRequiredMissingPartner(
                     requirementIt: "Manca certificazione Tool Partner e SDK/API ufficiali AutoAuth (https://info.autoauth.com/toolvendor/tool-partner-autoauth/)."
                 )
+            }
+            if !report.hasRegistrableVCISerial {
+                return .lockedReadOnlyPermitted(reasonIt: "Seriale hardware VCI non inserito/registrato nei Tools officina AutoAuth.")
             }
             guard context.hasOperatorRegistration else {
                 return .lockedReadOnlyPermitted(reasonIt: "Registrazione tecnico/officina su portale AutoAuth mancante.")

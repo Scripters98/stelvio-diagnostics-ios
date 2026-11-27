@@ -301,4 +301,81 @@ final class StelvioDiagCoreTests: XCTestCase {
         XCTAssertTrue(boostObs.measuredValue.contains("bar rel"))
         XCTAssertTrue(analyses.first?.hypotheses.first?.discriminatingNextCheckIt.contains("NON sostituire il turbocompressore") ?? false)
     }
+
+    func test09_AutoAuthSDKCompatibilityAndFullSGWChallengeResponseFlow() async throws {
+        let bundle = try CatalogLoader.loadBundledCatalog()
+        let template = try XCTUnwrap(bundle.replaySessions.first)
+        let byId = Dictionary(uniqueKeysWithValues: bundle.parameters.map { ($0.id, $0) })
+        let snapshot = try AutoAuthSDKClient.loadBundledSnapshot()
+
+        let launchCfg = AutoAuthPartnerConfiguration(
+            partnerBaseURL: URL(string: "https://partner-sandbox.autoauth.invalid"),
+            clientId: "xctest-client",
+            toolManufacturer: "Launch",
+            toolModel: "X431",
+            toolSerialNumber: "989190001234"
+        )
+        let sdk = AutoAuthSDKClient(publicHTTP: MockAutoAuthHTTPTransport(scenario: .successFullUnlock))
+
+        // Europe non supporta Stellantis/FCA
+        let emeaCtx = SGWAssessmentContext(modelYear: 2019, marketOrigin: .emeaEurope, countryOfUse: "Italia", toolManufacturer: "Launch", toolSerialNumber: "989190001234")
+        let emeaReport = sdk.evaluateEligibility(context: emeaCtx, config: launchCfg, regions: snapshot.regions)
+        XCTAssertFalse(emeaReport.isEligibleForOfficialAutoAuthUnlock)
+        XCTAssertFalse(emeaReport.isOEMSupportedInRegion)
+
+        // KONNWEI assente dai 35 partner certificati Nord America
+        let naKonnwei = SGWAssessmentContext(modelYear: 2019, marketOrigin: .northAmerica, countryOfUse: "USA", hasOfficialPartnerSDK: true, hasOperatorRegistration: true, toolManufacturer: "KONNWEI", toolSerialNumber: nil)
+        let konnweiCfg = AutoAuthPartnerConfiguration(partnerBaseURL: launchCfg.partnerBaseURL, clientId: "xctest-client", toolManufacturer: "KONNWEI", toolModel: "BLE 5.0", toolSerialNumber: nil)
+        let konnweiReport = sdk.evaluateEligibility(context: naKonnwei, config: konnweiCfg, regions: snapshot.regions)
+        XCTAssertFalse(konnweiReport.isToolManufacturerCertified)
+        XCTAssertFalse(konnweiReport.isEligibleForOfficialAutoAuthUnlock)
+
+        // Handshake completo 200 OK: POST oauth -> UDS 1003 -> UDS 2701 -> POST sgw unlock -> UDS 2702
+        let sgwReplay = ReplayTransport(template: template, faultRules: [
+            .rawOverride(prefix: "1003", rawText: "18DAF1DA 50 03 00 32 01 F4>"),
+            .rawOverride(prefix: "2701", rawText: "18DAF1DA 67 01 DE AD BE EF>"),
+            .rawOverride(prefix: "2702", rawText: "18DAF1DA 67 02>")
+        ])
+        _ = try await sgwReplay.connect(adapterId: "AA-XCTEST")
+        let drv = ELM327SessionDriver(transport: sgwReplay)
+        _ = try await drv.initializeELM()
+
+        let naLaunch = SGWAssessmentContext(modelYear: 2019, marketOrigin: .northAmerica, countryOfUse: "USA", hasOfficialPartnerSDK: true, hasOperatorRegistration: true, toolManufacturer: "Launch", toolSerialNumber: "989190001234")
+        let okResult = await sdk.performSGWUnlock(
+            driver: drv,
+            context: naLaunch,
+            config: launchCfg,
+            operatorUsername: "tech_xctest",
+            operatorPasswordSecret: "SECRET_PASS_DO_NOT_LOG",
+            vin: "ZARFAHBN0J7000000",
+            compatibilityRegions: snapshot.regions
+        )
+        XCTAssertTrue(okResult.state.allowsProtectedWrites)
+        XCTAssertEqual(okResult.traces.count, 5)
+        let joinedTraces = okResult.traces.map { "\($0.redactedRequestSummary) \($0.redactedResponseSummary)" }.joined(separator: " ")
+        XCTAssertFalse(joinedTraces.contains("SECRET_PASS_DO_NOT_LOG"))
+        XCTAssertFalse(joinedTraces.contains("mock_jwt_partner_secret_token_value"))
+        XCTAssertFalse(joinedTraces.contains("ZARFAHBN0J7000000"))
+
+        // Scenari di errore (401 negato, 401 scaduto, offline) preservano sempre le letture
+        for scenario in [
+            MockAutoAuthHTTPTransport.Scenario.accessDenied401,
+            MockAutoAuthHTTPTransport.Scenario.sessionExpiredOnUnlock401,
+            MockAutoAuthHTTPTransport.Scenario.serviceOffline
+        ] {
+            let errSDK = AutoAuthSDKClient(publicHTTP: MockAutoAuthHTTPTransport(scenario: scenario))
+            let errRes = await errSDK.performSGWUnlock(
+                driver: drv,
+                context: naLaunch,
+                config: launchCfg,
+                operatorUsername: "tech_xctest",
+                operatorPasswordSecret: "SECRET_PASS_DO_NOT_LOG",
+                vin: "ZARFAHBN0J7000000",
+                compatibilityRegions: snapshot.regions
+            )
+            XCTAssertFalse(errRes.state.allowsProtectedWrites)
+            let rpmSamples = await drv.pollParameters([byId["ecm_rpm"]!], sessionStart: Date())
+            XCTAssertNotNil(rpmSamples.first?.value)
+        }
+    }
 }

@@ -14,14 +14,17 @@ struct StelvioDiagCLI {
             print("  DTC censiti: \(bundle.dtcs.count)")
             print("  Sessioni Replay incluse: \(bundle.replaySessions.count)")
 
+            if args.contains("--verify-autoauth") {
+                try await runAutoAuthVerification(bundle: bundle)
+            }
             if args.contains("--verify-all") {
                 try await runAllVerifications(bundle: bundle)
             }
             if args.contains("--self-test") {
                 try await runSelfTests(bundle: bundle)
             }
-            if !args.contains("--verify-all") && !args.contains("--self-test") {
-                print("\nUsa --verify-all --self-test per eseguire replay completo e tutti i test di verifica.")
+            if !args.contains("--verify-all") && !args.contains("--self-test") && !args.contains("--verify-autoauth") {
+                print("\nUsa --verify-all --self-test --verify-autoauth per eseguire replay completo, test e verifica API AutoAuth.")
             }
         } catch {
             fputs("ERRORE FATALE: \(error)\n", stderr)
@@ -187,7 +190,107 @@ struct StelvioDiagCLI {
         try? FileManager.default.removeItem(at: tmp)
         print("  [PASS] 6. Persistenza locale & oscuramento report")
 
-        print("\nESITO SELF-TEST: 6/6 GRUPPI VERIFICATI CON 0 ERRORI.")
+        // Test 7: AutoAuth Nord America SDK, Matrice Compatibilità e Flusso Completo OAuth2 -> UDS $27 -> Cloud -> 27 02
+        let snapshot = try AutoAuthSDKClient.loadBundledSnapshot()
+        let sdkClient = AutoAuthSDKClient()
+        let emeaCtx = SGWAssessmentContext(modelYear: 2019, marketOrigin: .emeaEurope, countryOfUse: "Italia", toolManufacturer: "Launch", toolSerialNumber: "989190001234")
+        let launchCfg = AutoAuthPartnerConfiguration(
+            partnerBaseURL: URL(string: "https://partner-sandbox.autoauth.invalid"),
+            clientId: "cli-test-client",
+            toolManufacturer: "Launch",
+            toolModel: "X431",
+            toolSerialNumber: "989190001234"
+        )
+        let emeaElig = sdkClient.evaluateEligibility(context: emeaCtx, config: launchCfg, regions: snapshot.regions)
+        try check(!emeaElig.isEligibleForOfficialAutoAuthUnlock && !emeaElig.isOEMSupportedInRegion, "Europe NON deve risultare idonea per Stellantis/FCA")
+
+        let naKonnweiCtx = SGWAssessmentContext(modelYear: 2019, marketOrigin: .northAmerica, countryOfUse: "USA", hasOfficialPartnerSDK: true, hasOperatorRegistration: true, toolManufacturer: "KONNWEI", toolSerialNumber: nil)
+        let konnweiCfg = AutoAuthPartnerConfiguration(partnerBaseURL: URL(string: "https://partner-sandbox.autoauth.invalid"), clientId: "cli-test-client", toolManufacturer: "KONNWEI", toolModel: "BLE 5.0", toolSerialNumber: nil)
+        let konnweiElig = sdkClient.evaluateEligibility(context: naKonnweiCtx, config: konnweiCfg, regions: snapshot.regions)
+        try check(!konnweiElig.isToolManufacturerCertified && !konnweiElig.isEligibleForOfficialAutoAuthUnlock, "KONNWEI deve essere segnalato come non certificato")
+
+        let naLaunchCtx = SGWAssessmentContext(modelYear: 2019, marketOrigin: .northAmerica, countryOfUse: "USA", hasOfficialPartnerSDK: true, hasOperatorRegistration: true, toolManufacturer: "Launch", toolSerialNumber: "989190001234")
+        let okHTTP = MockAutoAuthHTTPTransport(scenario: .successFullUnlock)
+        let okSDK = AutoAuthSDKClient(publicHTTP: okHTTP)
+        let sgwReplay = ReplayTransport(template: template, faultRules: [
+            .rawOverride(prefix: "1003", rawText: "18DAF1DA 50 03 00 32 01 F4>"),
+            .rawOverride(prefix: "2701", rawText: "18DAF1DA 67 01 DE AD BE EF>"),
+            .rawOverride(prefix: "2702", rawText: "18DAF1DA 67 02>")
+        ])
+        _ = try await sgwReplay.connect(adapterId: "AA-OK")
+        let sgwDriver = ELM327SessionDriver(transport: sgwReplay)
+        _ = try await sgwDriver.initializeELM()
+        let okOutcome = await okSDK.performSGWUnlock(
+            driver: sgwDriver,
+            context: naLaunchCtx,
+            config: launchCfg,
+            operatorUsername: "tech_nafta",
+            operatorPasswordSecret: "SUPER_SECRET_PASS_123",
+            vin: "ZARFAHBN0J7000000",
+            compatibilityRegions: snapshot.regions
+        )
+        try check(okOutcome.state.allowsProtectedWrites && okOutcome.traces.count == 5, "Flusso 200 OK deve completare tutti i 5 passi UDS+Cloud")
+        let combinedTraces = okOutcome.traces.map { "\($0.redactedRequestSummary) \($0.redactedResponseSummary)" }.joined(separator: "\n")
+        try check(!combinedTraces.contains("SUPER_SECRET_PASS_123"), "Password non deve apparire nelle tracce")
+        try check(!combinedTraces.contains("mock_jwt_partner_secret_token_value"), "Bearer token non deve apparire nelle tracce")
+        try check(!combinedTraces.contains("ZARFAHBN0J7000000") && combinedTraces.contains("ZARFAH***********"), "VIN completo deve essere oscurato nelle tracce")
+
+        // Verifica errori 401 Access Denied, Session Expired e Offline preservando sempre le letture 221000 (RPM)
+        for (scenario, expectedTag) in [
+            (MockAutoAuthHTTPTransport.Scenario.accessDenied401, "denied"),
+            (MockAutoAuthHTTPTransport.Scenario.sessionExpiredOnUnlock401, "expired"),
+            (MockAutoAuthHTTPTransport.Scenario.serviceOffline, "offline")
+        ] {
+            let errSDK = AutoAuthSDKClient(publicHTTP: MockAutoAuthHTTPTransport(scenario: scenario))
+            let errRes = await errSDK.performSGWUnlock(
+                driver: sgwDriver,
+                context: naLaunchCtx,
+                config: launchCfg,
+                operatorUsername: "tech_nafta",
+                operatorPasswordSecret: "SUPER_SECRET_PASS_123",
+                vin: "ZARFAHBN0J7000000",
+                compatibilityRegions: snapshot.regions
+            )
+            try check(!errRes.state.allowsProtectedWrites, "Scenario \(expectedTag) deve bloccare le scritture")
+            switch (expectedTag, errRes.state) {
+            case ("denied", .accessDenied), ("expired", .sessionExpired), ("offline", .serviceOffline):
+                break
+            default:
+                try check(false, "Stato SGW errato per scenario \(expectedTag): \(errRes.state.labelIt)")
+            }
+            let rpmCheck = await sgwDriver.pollParameters([byId["ecm_rpm"]!], sessionStart: Date())
+            try check(rpmCheck.first?.value != nil, "Le letture ECM ($22 RPM) devono rimanere attive anche dopo \(expectedTag)")
+        }
+        print("  [PASS] 7. AutoAuth Nord America SDK (Matrice Europe/NA, KONNWEI bloccato, OAuth2 + UDS 27 01/02, oscuramento segreti, error handling)")
+
+        print("\nESITO SELF-TEST: 7/7 GRUPPI VERIFICATI CON 0 ERRORI.")
+    }
+
+    static func runAutoAuthVerification(bundle _: DiagnosticCatalogBundle) async throws {
+        print("\n=== VERIFICA LIVE ENDPOINT PUBBLICI AUTOAUTH & CONTRATTO SDK PARTNER ===")
+        let client = AutoAuthSDKClient()
+        let live = await client.verifyPublicEndpointsLive()
+        print("  Origine dati: \(live.usedFallbackSnapshot ? "FALLBACK SNAPSHOT (rete assente)" : "LIVE HTTPS GET")")
+        for trace in live.traces {
+            print("  [\(trace.httpOrUDSStatus)] \(trace.methodAndTarget) (\(String(format: "%.0f", trace.latencyMs)) ms)")
+            print("    -> \(trace.redactedResponseSummary)")
+        }
+
+        let eu = live.regions.first { $0.regionName == "Europe" }
+        let na = live.regions.first { $0.regionName == "North America" }
+        let euHasStellantis = eu?.supportedOems.contains(where: { $0.oemName.contains("Stellantis") }) ?? false
+        let naHasStellantis = na?.supportedOems.contains(where: { $0.oemName.contains("Stellantis") }) ?? false
+        let konnweiCertified = na?.toolSupported.contains(where: { $0.localizedCaseInsensitiveContains("KONNWEI") }) ?? false
+        let launchCertified = na?.toolSupported.contains(where: { $0.localizedCaseInsensitiveContains("Launch") }) ?? false
+
+        print("  Europe -> Stellantis/FCA supportato: \(euHasStellantis) (OEM presenti: \(eu?.supportedOems.map(\.oemName).joined(separator: ", ") ?? "-"))")
+        print("  North America -> Stellantis/FCA supportato: \(naHasStellantis)")
+        print("  Tool Partner certificati Nord America (\(na?.toolSupported.count ?? 0)): Launch=\(launchCertified), KONNWEI=\(konnweiCertified)")
+        print("  Contratto Tool Partner API verificato (richiede accordo ISS Tool Vendor):")
+        print("    1) POST <partnerBaseURL>/v1/oauth/token  (client_id, tool_manufacturer, tool_serial_number, credenziali tecnico)")
+        print("    2) CAN 29-bit UDS 18DADAF1 -> 10 03 (Extended Session) -> 27 01 -> 67 01 <seed>")
+        print("    3) POST <partnerBaseURL>/v1/sgw/fca/unlock  (Bearer JWT, vin, sgw_can_address, challenge_seed_hex, tool_serial_number)")
+        print("    4) CAN 29-bit UDS 18DADAF1 -> 27 02 <response_key_hex> -> 67 02 (0 retry automatici)")
     }
 
     private static func check(_ condition: Bool, _ message: String) throws {
