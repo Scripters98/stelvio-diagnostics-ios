@@ -395,7 +395,10 @@ final class AppViewModel: ObservableObject {
 
     private func stepReplayAllFrames(replay: ReplayTransport, driver: ELM327SessionDriver, template: ReplaySessionTemplate) async {
         guard let catalog else { return }
-        let paramsToRead = catalog.verifiedParameters.filter { selectedParameterIds.contains($0.id) || template.frames.contains(where: { $0.responsesHex[$0.id] != nil }) }
+        let paramsToRead = catalog.verifiedParameters.filter { parameter in
+            selectedParameterIds.contains(parameter.id) ||
+                template.frames.contains { $0.responsesHex[parameter.id] != nil }
+        }
         for idx in 0..<template.frames.count {
             replayProgressIndex = idx
             await replay.setFrameIndex(idx)
