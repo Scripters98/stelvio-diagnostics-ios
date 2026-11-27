@@ -75,4 +75,22 @@ final class StelvioDiagAppTests: XCTestCase {
         XCTAssertFalse(vm.dpfRegenSnapshot.interruptedAlertActive)
         XCTAssertEqual(vm.lastValidSamples["ecm_dpf_diff_pressure"]?.value ?? -999, 15.0, accuracy: 0.01)
     }
+
+    func testOpenSourceC1BroadcastAndProxiInspectorReadOnlyFlow() async throws {
+        let vm = AppViewModel()
+        vm.loadSampleProxiHexForDemo()
+        let report = try XCTUnwrap(vm.proxiBackupReport)
+        XCTAssertEqual(report.byteCount, 157)
+        XCTAssertGreaterThanOrEqual(report.decodedFindings.count, 6)
+
+        let bundle = try XCTUnwrap(vm.catalog)
+        let firstReplay = try XCTUnwrap(bundle.replaySessions.first)
+        vm.activateReplaySession(firstReplay)
+        for _ in 0..<100 where vm.preparingSession {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(vm.c1BroadcastSnapshot?.oilPressureBar ?? -1, 2.8, accuracy: 0.01)
+        XCTAssertEqual(vm.flightRecorder?.ipcServiceHistory?.lastServiceDateFormatted, "15/03/2026")
+        XCTAssertEqual(vm.flightRecorder?.rfhubSecurityAudit?.programmedKeysCount, 2)
+    }
 }

@@ -33,7 +33,7 @@ struct ModulesDTCView: View {
                     ForEach(viewModel.dtcs) { dtc in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text(dtc.code).font(.headline.monospaced())
+                                Text(dtc.displayCodeWithFTB).font(.headline.monospaced())
                                 Text(dtc.ecu).font(.caption.bold())
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
@@ -145,14 +145,73 @@ struct ModulesDTCView: View {
                 }
             }
 
+            DisclosureGroup("Broadcast C1-CAN 11-bit (Olio 0x4B2 · DPF/NSC 0x5AE)") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Ascolto passivo in sola lettura sui pin 6/14 (500 kbps) per leggere pressione/temperatura olio motore (`0x4B2`) e modalità rigenerazione DPF o purga NSC Euro 6b (`0x5AE`).")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+
+                    Button(viewModel.isReadingC1Broadcast ? "Ascolto C1-CAN in corso…" : "Leggi Broadcast C1-CAN (Sola Lettura)") {
+                        viewModel.readC1BroadcastSnapshot()
+                    }
+                    .buttonStyle(.bordered)
+                    .font(.caption)
+                    .disabled(!viewModel.sessionReady || viewModel.isReadingC1Broadcast)
+
+                    if let status = viewModel.c1BroadcastStatusIt {
+                        Text(status)
+                            .font(.caption2)
+                            .foregroundStyle(.blue)
+                    }
+
+                    if let bc = viewModel.c1BroadcastSnapshot {
+                        LabeledContent("Pressione Olio (0x4B2)", value: bc.oilPressureBar.map { String(format: "%.1f bar", $0) } ?? "N/D")
+                        LabeledContent("Temperatura Olio (0x4B2)", value: bc.oilTemperatureC.map { String(format: "%.0f °C", $0) } ?? "N/D")
+                        LabeledContent("Spia Minima Pressione Olio", value: bc.oilMinWarningActive.map { $0 ? "ATTIVA" : "Spenta" } ?? "N/D")
+                        LabeledContent("Spia Livello Olio Eccessivo", value: bc.oilOverfillWarningActive.map { $0 ? "ATTIVA" : "Spenta" } ?? "N/D")
+                        LabeledContent("Stato Nativo DPF/NSC (0x5AE)", value: bc.dpfRegenModeDescriptionIt ?? "N/D")
+                        if let raw4B2 = bc.rawFrame04B2Hex {
+                            Text("Frame 0x4B2: \(raw4B2)").font(.caption2.monospaced()).foregroundStyle(.secondary)
+                        }
+                        if let raw5AE = bc.rawFrame05AEHex {
+                            Text("Frame 0x5AE: \(raw5AE)").font(.caption2.monospaced()).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .font(.caption)
+            }
+
             if let fr = viewModel.flightRecorder {
                 DisclosureGroup("Storico motore") {
                     LabeledContent("Odometro ECU (222001)", value: fr.ecuOdometerKm.map { String(format: "%.1f km", $0) } ?? "N/D")
+                    if let odoHi = fr.ecuOdometerHighResKm {
+                        LabeledContent("Odometro ECU Alta Ris. (223814)", value: String(format: "%.3f km", odoHi))
+                    }
                     LabeledContent("Ultima Programmazione (222002)", value: fr.lastProgrammingOdometerKm.map { String(format: "%.1f km", $0) } ?? "N/D")
                     LabeledContent("Contatore Flash (222003)", value: fr.programmingCounter.map(String.init) ?? "N/D")
                     LabeledContent("Eventi Fuorigiri (222004 / 2006)", value: "\(fr.overRevCounter.map(String.init) ?? "-") · \(fr.overRevTimeSec.map { String(format: "%.2fs", $0) } ?? "-")")
                     LabeledContent("Regime Max Storico (222005)", value: fr.maxRecordedRPM.map { "\($0) rpm" } ?? "N/D")
                     LabeledContent("Tagliandi Olio (22380C / 380E)", value: "\(fr.oilChangesCount.map(String.init) ?? "-") · \(fr.lastOilChangeKm.map { String(format: "%.1f km", $0) } ?? "-")")
+
+                    if let ipc = fr.ipcServiceHistory {
+                        Divider()
+                        Text("Storico Service Quadro IPC (18DA60F1)").font(.caption.bold())
+                        LabeledContent("Data Ultimo Service (222801)", value: ipc.lastServiceDateFormatted ?? "N/D")
+                        LabeledContent("Totale Service Eseguiti (222800)", value: ipc.totalServicesCount.map(String.init) ?? "N/D")
+                        LabeledContent("Km Residui Service (220101)", value: ipc.kmRemainingToNextService.map { String(format: "%.0f km", $0) } ?? "N/D")
+                        LabeledContent("Giorni Residui Service (222807)", value: ipc.daysRemainingToNextService.map { "\($0) gg" } ?? "N/D")
+                    }
+
+                    Divider()
+                    Toggle("Includi audit chiavi RFHUB ($22 sola lettura)", isOn: $viewModel.includeRFHUBKeyAudit)
+                    if let rf = fr.rfhubSecurityAudit {
+                        Text("Audit Sicurezza RFHUB (18DAC7F1)").font(.caption.bold())
+                        LabeledContent("Chiavi Programmate (220102)", value: rf.programmedKeysCount.map(String.init) ?? "N/D")
+                        LabeledContent("Radiocomandi (2240A4)", value: rf.programmedRemotesCount.map(String.init) ?? "N/D")
+                        if let warn = rf.securityWarningIt {
+                            Text(warn).font(.caption2.bold()).foregroundStyle(.red)
+                        }
+                    }
                 }
                 .font(.caption)
             }

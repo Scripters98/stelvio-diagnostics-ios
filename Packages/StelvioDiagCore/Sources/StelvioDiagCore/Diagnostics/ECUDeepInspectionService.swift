@@ -11,7 +11,103 @@ public struct InjectorIMARecord: Codable, Sendable, Equatable, Identifiable {
     public let liveCorrectionMm3: Double?
 }
 
-/// Istantanea completa della "Scatola Nera" Bosch EDC17C69 (`10SW021276` / `10SW043727`).
+/// Storico manutenzione letto in sola lettura dal Quadro Strumenti TFT (`18DA60F1` DID `2800`, `2801`, `0101`, `2807`).
+public struct IPCServiceHistorySnapshot: Codable, Sendable, Equatable {
+    public let lastServiceDateFormatted: String?
+    public let totalServicesCount: Int?
+    public let kmRemainingToNextService: Double?
+    public let daysRemainingToNextService: Int?
+}
+
+/// Audit sicurezza chiavi e radiocomandi su Radio Frequency Hub Continental (`18DAC7F1` DID `0102`, `40A4`).
+public struct RFHUBSecurityAuditSnapshot: Codable, Sendable, Equatable {
+    public let programmedKeysCount: Int?
+    public let lastUsedKeySlot: Int?
+    public let programmedRemotesCount: Int?
+    public let lastUsedRemoteSlot: Int?
+
+    public var securityWarningIt: String? {
+        if let keys = programmedKeysCount, keys > 2 {
+            return "ATTENZIONE SICUREZZA: risultano \(keys) chiavi memorizzate nell'RFHUB (di fabbrica sono 2). Verificare che non sia stata codificata una chiave aggiuntiva non riconosciuta."
+        }
+        return nil
+    }
+}
+
+/// Istantanea dei pacchetti broadcast 11-bit su C1-CAN (Pin 6/14, 500 kbps): pressione/temperatura olio `0x4B2` e stato rigenerazione DPF/NSC `0x5AE`.
+public struct C1CANBroadcastSnapshot: Codable, Sendable, Equatable {
+    public let capturedAt: Date
+    public let oilPressureBar: Double?
+    public let oilTemperatureC: Double?
+    public let oilMinWarningActive: Bool?
+    public let oilOverfillWarningActive: Bool?
+    public let rawFrame04B2Hex: String?
+    public let dpfDirtyLampActive: Bool?
+    public let dpfRegenModeRaw: Int?
+    public let dpfRegenModeDescriptionIt: String?
+    public let rawFrame05AEHex: String?
+
+    public init(
+        capturedAt: Date = Date(),
+        oilPressureBar: Double? = nil,
+        oilTemperatureC: Double? = nil,
+        oilMinWarningActive: Bool? = nil,
+        oilOverfillWarningActive: Bool? = nil,
+        rawFrame04B2Hex: String? = nil,
+        dpfDirtyLampActive: Bool? = nil,
+        dpfRegenModeRaw: Int? = nil,
+        dpfRegenModeDescriptionIt: String? = nil,
+        rawFrame05AEHex: String? = nil
+    ) {
+        self.capturedAt = capturedAt
+        self.oilPressureBar = oilPressureBar
+        self.oilTemperatureC = oilTemperatureC
+        self.oilMinWarningActive = oilMinWarningActive
+        self.oilOverfillWarningActive = oilOverfillWarningActive
+        self.rawFrame04B2Hex = rawFrame04B2Hex
+        self.dpfDirtyLampActive = dpfDirtyLampActive
+        self.dpfRegenModeRaw = dpfRegenModeRaw
+        self.dpfRegenModeDescriptionIt = dpfRegenModeDescriptionIt
+        self.rawFrame05AEHex = rawFrame05AEHex
+    }
+}
+
+/// Decoder puro e verificabile per i pacchetti broadcast C1-CAN 11-bit della piattaforma Giorgio (`0x4B2` e `0x5AE`).
+public enum C1CANBroadcastDecoder {
+    /// Decodifica il frame `0x4B2` (DLC ≥ 4): pressione olio (bar), temperatura olio (°C), spia minima pressione e spia livello eccessivo.
+    public static func decode04B2(_ bytes: [UInt8]) -> (oilPressureBar: Double, oilTempC: Double, minWarning: Bool, overfillWarning: Bool)? {
+        guard bytes.count >= 4 else { return nil }
+        let rawPress = ((Int(bytes[0]) & 0x01) << 7) | ((Int(bytes[1]) >> 1) & 0x7F)
+        let rawTemp = ((Int(bytes[2]) & 0x3F) << 2) | ((Int(bytes[3]) >> 6) & 0x03)
+        let minWarn = (bytes[0] & 0x02) != 0
+        let overfill = (bytes[0] & 0x04) != 0
+        return (Double(rawPress) * 0.1, Double(rawTemp) - 40.0, minWarn, overfill)
+    }
+
+    /// Decodifica il frame `0x5AE` (DLC ≥ 6): stato filtro sporco (byte 4 bit 2) e modalità rigenerazione DPF/NSC (byte 5 bit 4..2).
+    public static func decode05AE(_ bytes: [UInt8]) -> (dpfDirty: Bool, modeRaw: Int, modeDescriptionIt: String)? {
+        guard bytes.count >= 6 else { return nil }
+        let dirty = (bytes[4] & 0x04) != 0
+        let mode = Int((bytes[5] >> 2) & 0x07)
+        return (dirty, mode, EDC17DPFStatusDecoder.describe(rawMode: mode))
+    }
+
+    /// Decodifica una data BCD a 4 byte dal DID `222801` su IPC (es. `[0x20, 0x26, 0x03, 0x15]` -> `"15/03/2026"`).
+    public static func decodeBCDServiceDate(_ dataBytes: [UInt8]) -> String? {
+        guard dataBytes.count >= 4 else { return nil }
+        let yHi = String(format: "%02X", dataBytes[0])
+        let yLo = String(format: "%02X", dataBytes[1])
+        let month = String(format: "%02X", dataBytes[2])
+        let day = String(format: "%02X", dataBytes[3])
+        let yearStr = yHi + yLo
+        guard Int(yearStr) != nil, let m = Int(month), (1...12).contains(m), let d = Int(day), (1...31).contains(d) else {
+            return nil
+        }
+        return "\(day)/\(month)/\(yearStr)"
+    }
+}
+
+/// Istantanea completa della "Scatola Nera" Bosch EDC17C69 (`10SW021276` / `10SW043727`) + Storico IPC e Audit Chiavi RFHUB.
 public struct ECUFlightRecorderSnapshot: Codable, Sendable, Equatable {
     public let capturedAt: Date
     public let vin: String?
@@ -31,6 +127,8 @@ public struct ECUFlightRecorderSnapshot: Codable, Sendable, Equatable {
     public let oilChangesCount: Int?
     public let lastOilChangeKm: Double?
     public let ignitionTotalHours: Double?
+    public let ipcServiceHistory: IPCServiceHistorySnapshot?
+    public let rfhubSecurityAudit: RFHUBSecurityAuditSnapshot?
 }
 
 /// Validatore codici IMA a 7 caratteri per iniettori solenoidi/piezo Bosch su EDC17C69.
@@ -50,7 +148,7 @@ public enum BoschIMAValidator {
     }
 }
 
-/// Ispezione profonda stile AlfaOBD su EDC17C69 (`$22 3829..382C` codici IMA + scatola nera `2001..2006`, `380C/380E`, `F187..F195`).
+/// Ispezione profonda in sola lettura su EDC17C69 (`$22 3829..382C` codici IMA + scatola nera `2001..2006`, `380C/380E`, `F187..F195`), IPC (`2800..2807`) e RFHUB (`0102`, `40A4`).
 public enum ECUDeepInspectionService {
     private static let imaDIDs: [(cylinder: Int, did: String)] = [
         (1, "3829"),
@@ -87,7 +185,10 @@ public enum ECUDeepInspectionService {
         return results
     }
 
-    public static func readFlightRecorder(driver: ELM327SessionDriver) async -> ECUFlightRecorderSnapshot {
+    public static func readFlightRecorder(
+        driver: ELM327SessionDriver,
+        includeRFHUBKeyAudit: Bool = true
+    ) async -> ECUFlightRecorderSnapshot {
         let vin = await readASCII(driver: driver, did: "F190", singleFrame: false)
         let fcaHw = await readASCII(driver: driver, did: "F187", singleFrame: false)
         let boschHw = await readASCII(driver: driver, did: "F191", singleFrame: false)
@@ -96,16 +197,46 @@ public enum ECUDeepInspectionService {
         let drawing = await readASCII(driver: driver, did: "F192", singleFrame: false)
         let serial = await readASCII(driver: driver, did: "F18C", singleFrame: false)
 
-        let odo2001 = await readUnsignedBE(driver: driver, did: "2001", byteCount: 3).map { Double($0) * 0.1 }
-        let odo3814 = await readUnsignedBE(driver: driver, did: "3814", byteCount: 4).map { Double($0) * 0.001 }
-        let lastProgKm = await readUnsignedBE(driver: driver, did: "2002", byteCount: 3).map { Double($0) * 0.1 }
-        let progCount = await readUnsignedBE(driver: driver, did: "2003", byteCount: 1).map { Int($0) }
-        let overRevCount = await readUnsignedBE(driver: driver, did: "2004", byteCount: 1).map { Int($0) }
-        let maxRPMByte = await readUnsignedBE(driver: driver, did: "2005", byteCount: 1).map { Int($0) * 25 }
-        let overRevSec = await readUnsignedBE(driver: driver, did: "2006", byteCount: 2).map { Double($0) * 0.01 }
-        let oilChanges = await readUnsignedBE(driver: driver, did: "380C", byteCount: 1).map { Int($0) }
-        let lastOilKm = await readUnsignedBE(driver: driver, did: "380E", byteCount: 3).map { Double($0) * 0.1 }
-        let tOnHours = await readUnsignedBE(driver: driver, did: "1009", byteCount: 2).map { Double($0) * 0.25 / 60.0 }
+        let odo2001 = await readUnsignedBE(driver: driver, reqHdr: "18DA10F1", respHdr: "18DAF110", did: "2001", byteCount: 3).map { Double($0) * 0.1 }
+        let odo3814 = await readUnsignedBE(driver: driver, reqHdr: "18DA10F1", respHdr: "18DAF110", did: "3814", byteCount: 4).map { Double($0) * 0.001 }
+        let lastProgKm = await readUnsignedBE(driver: driver, reqHdr: "18DA10F1", respHdr: "18DAF110", did: "2002", byteCount: 3).map { Double($0) * 0.1 }
+        let progCount = await readUnsignedBE(driver: driver, reqHdr: "18DA10F1", respHdr: "18DAF110", did: "2003", byteCount: 1).map { Int($0) }
+        let overRevCount = await readUnsignedBE(driver: driver, reqHdr: "18DA10F1", respHdr: "18DAF110", did: "2004", byteCount: 1).map { Int($0) }
+        let maxRPMByte = await readUnsignedBE(driver: driver, reqHdr: "18DA10F1", respHdr: "18DAF110", did: "2005", byteCount: 1).map { Int($0) * 25 }
+        let overRevSec = await readUnsignedBE(driver: driver, reqHdr: "18DA10F1", respHdr: "18DAF110", did: "2006", byteCount: 2).map { Double($0) * 0.01 }
+        let oilChanges = await readUnsignedBE(driver: driver, reqHdr: "18DA10F1", respHdr: "18DAF110", did: "380C", byteCount: 1).map { Int($0) }
+        let lastOilKm = await readUnsignedBE(driver: driver, reqHdr: "18DA10F1", respHdr: "18DAF110", did: "380E", byteCount: 3).map { Double($0) * 0.1 }
+        let tOnHours = await readUnsignedBE(driver: driver, reqHdr: "18DA10F1", respHdr: "18DAF110", did: "1009", byteCount: 2).map { Double($0) * 0.25 / 60.0 }
+
+        // Storico Service su IPC (18DA60F1)
+        let ipcDateBytes = await readDataBytes(driver: driver, reqHdr: "18DA60F1", respHdr: "18DAF160", did: "2801", minDataBytes: 4)
+        let ipcLastDate = ipcDateBytes.flatMap { C1CANBroadcastDecoder.decodeBCDServiceDate($0) }
+        let ipcCount = await readUnsignedBE(driver: driver, reqHdr: "18DA60F1", respHdr: "18DAF160", did: "2800", byteCount: 1).map { Int($0) }
+        let ipcKmRem = await readUnsignedBE(driver: driver, reqHdr: "18DA60F1", respHdr: "18DAF160", did: "0101", byteCount: 3).map { Double($0) * 0.1 }
+        let ipcDaysRem = await readUnsignedBE(driver: driver, reqHdr: "18DA60F1", respHdr: "18DAF160", did: "2807", byteCount: 2).map { Int($0) }
+        let ipcHistory: IPCServiceHistorySnapshot? = (ipcLastDate != nil || ipcCount != nil || ipcKmRem != nil || ipcDaysRem != nil)
+            ? IPCServiceHistorySnapshot(
+                lastServiceDateFormatted: ipcLastDate,
+                totalServicesCount: ipcCount,
+                kmRemainingToNextService: ipcKmRem,
+                daysRemainingToNextService: ipcDaysRem
+            )
+            : nil
+
+        // Audit Chiavi & Radiocomandi su RFHUB (18DAC7F1 — sola lettura $22, nessuna sessione $10/$27)
+        var rfhubAudit: RFHUBSecurityAuditSnapshot?
+        if includeRFHUBKeyAudit {
+            let keyBytes = await readDataBytes(driver: driver, reqHdr: "18DAC7F1", respHdr: "18DAF1C7", did: "0102", minDataBytes: 4)
+            let remoteBytes = await readDataBytes(driver: driver, reqHdr: "18DAC7F1", respHdr: "18DAF1C7", did: "40A4", minDataBytes: 2)
+            if keyBytes != nil || remoteBytes != nil {
+                rfhubAudit = RFHUBSecurityAuditSnapshot(
+                    programmedKeysCount: keyBytes.map { Int($0[2]) },
+                    lastUsedKeySlot: keyBytes.map { Int($0[3]) },
+                    programmedRemotesCount: remoteBytes.map { Int($0[0]) },
+                    lastUsedRemoteSlot: remoteBytes.map { Int($0[1]) }
+                )
+            }
+        }
 
         return ECUFlightRecorderSnapshot(
             capturedAt: Date(),
@@ -125,7 +256,9 @@ public enum ECUDeepInspectionService {
             overRevTimeSec: overRevSec,
             oilChangesCount: oilChanges,
             lastOilChangeKm: lastOilKm,
-            ignitionTotalHours: tOnHours
+            ignitionTotalHours: tOnHours,
+            ipcServiceHistory: ipcHistory,
+            rfhubSecurityAudit: rfhubAudit
         )
     }
 
@@ -140,14 +273,38 @@ public enum ECUDeepInspectionService {
         return (s?.isEmpty ?? true) ? nil : s
     }
 
-    private static func readUnsignedBE(driver: ELM327SessionDriver, did: String, byteCount: Int) async -> UInt64? {
-        let cmd = (3 + byteCount <= 7) ? "22\(did) 1" : "22\(did)"
-        guard let msgs = try? await driver.sendRawUDS(requestHeader: "18DA10F1", responseHeader: "18DAF110", hexCommand: cmd, timeoutSec: 1.5),
-              let msg = msgs.first, msg.payload.count >= 3 + byteCount, msg.payload[0] == 0x62 else {
+    private static func readDataBytes(
+        driver: ELM327SessionDriver,
+        reqHdr: String,
+        respHdr: String,
+        did: String,
+        minDataBytes: Int
+    ) async -> [UInt8]? {
+        let expHi = UInt8(did.prefix(2), radix: 16)
+        let expLo = UInt8(did.suffix(2), radix: 16)
+        let cmd = (3 + minDataBytes <= 7) ? "22\(did) 1" : "22\(did)"
+        guard let msgs = try? await driver.sendRawUDS(requestHeader: reqHdr, responseHeader: respHdr, hexCommand: cmd, timeoutSec: 1.5),
+              let msg = msgs.first(where: {
+                  !$0.isTruncated && $0.payload.count >= 3 + minDataBytes && $0.payload[0] == 0x62 &&
+                      (expHi == nil || $0.payload[1] == expHi) && (expLo == nil || $0.payload[2] == expLo)
+              }) else {
+            return nil
+        }
+        return Array(msg.payload.dropFirst(3))
+    }
+
+    private static func readUnsignedBE(
+        driver: ELM327SessionDriver,
+        reqHdr: String,
+        respHdr: String,
+        did: String,
+        byteCount: Int
+    ) async -> UInt64? {
+        guard let data = await readDataBytes(driver: driver, reqHdr: reqHdr, respHdr: respHdr, did: did, minDataBytes: byteCount) else {
             return nil
         }
         var acc: UInt64 = 0
-        for b in msg.payload[3..<(3 + byteCount)] {
+        for b in data.prefix(byteCount) {
             acc = (acc << 8) | UInt64(b)
         }
         return acc

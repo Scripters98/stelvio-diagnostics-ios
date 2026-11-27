@@ -57,11 +57,19 @@ public struct DTCRecord: Codable, Sendable, Equatable, Identifiable {
     public let ecu: String
     public let serviceOrigin: String
     public let statusByteHex: String
+    public let failureTypeByteHex: String?
     public let flags: DTCStatusFlags
     public let severity: String
     public let probableCausesIt: [String]
     public let requiredChecksIt: [String]
     public let freezeFrame: [FreezeFrameEntry]
+
+    public var displayCodeWithFTB: String {
+        if let ftb = failureTypeByteHex, !ftb.isEmpty {
+            return "\(code)-\(ftb)"
+        }
+        return code
+    }
 
     public init(
         code: String,
@@ -70,6 +78,7 @@ public struct DTCRecord: Codable, Sendable, Equatable, Identifiable {
         ecu: String,
         serviceOrigin: String,
         statusByteHex: String,
+        failureTypeByteHex: String? = nil,
         flags: DTCStatusFlags,
         severity: String,
         probableCausesIt: [String] = [],
@@ -82,6 +91,7 @@ public struct DTCRecord: Codable, Sendable, Equatable, Identifiable {
         self.ecu = ecu
         self.serviceOrigin = serviceOrigin
         self.statusByteHex = statusByteHex
+        self.failureTypeByteHex = failureTypeByteHex
         self.flags = flags
         self.severity = severity
         self.probableCausesIt = probableCausesIt
@@ -118,10 +128,13 @@ public enum DTCDecoder {
         while idx + 3 < payload.count {
             let hi = payload[idx]
             let lo = payload[idx + 1]
-            // payload[idx + 2] è Failure Type Byte (FTB ISO 14229)
+            let ftb = payload[idx + 2]
             let status = payload[idx + 3]
             idx += 4
             if hi == 0 && lo == 0 { continue }
+            // Scarta i record ISO 14229 privi di bit di guasto (es. i >130 record con solo 0x40/0x10 `testNotCompleted` restituiti dal BCM 949)
+            let realFaultMask: UInt8 = 0x01 | 0x02 | 0x04 | 0x08 | 0x20 | 0x80
+            if (status & realFaultMask) == 0 { continue }
 
             let code = decodeCode(highByte: hi, lowByte: lo)
             let entry = byCode[code]
@@ -133,6 +146,7 @@ public enum DTCDecoder {
                     ecu: ecu,
                     serviceOrigin: "UDS $19 02",
                     statusByteHex: String(format: "%02X", status),
+                    failureTypeByteHex: String(format: "%02X", ftb),
                     flags: DTCStatusFlags(statusByte: status),
                     severity: entry?.severity ?? "media",
                     probableCausesIt: entry?.probableCausesIt ?? [],

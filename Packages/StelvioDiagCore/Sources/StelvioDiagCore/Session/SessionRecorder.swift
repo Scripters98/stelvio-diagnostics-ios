@@ -23,6 +23,7 @@ public struct RecordedSession: Codable, Sendable, Equatable, Identifiable {
     public var calibrationVerification: CalibrationVerificationReport?
     public var koeoDPFZero: KOEODPFZeroCalibration?
     public var pairedComparisons: [PairedSignalComparison]
+    public var c1BroadcastSnapshot: C1CANBroadcastSnapshot?
 
     public init(
         id: String = UUID().uuidString,
@@ -46,7 +47,8 @@ public struct RecordedSession: Codable, Sendable, Equatable, Identifiable {
         healthReport: VehicleHealthReport? = nil,
         calibrationVerification: CalibrationVerificationReport? = nil,
         koeoDPFZero: KOEODPFZeroCalibration? = nil,
-        pairedComparisons: [PairedSignalComparison] = []
+        pairedComparisons: [PairedSignalComparison] = [],
+        c1BroadcastSnapshot: C1CANBroadcastSnapshot? = nil
     ) {
         self.id = id
         self.titleIt = titleIt
@@ -70,13 +72,14 @@ public struct RecordedSession: Codable, Sendable, Equatable, Identifiable {
         self.calibrationVerification = calibrationVerification
         self.koeoDPFZero = koeoDPFZero
         self.pairedComparisons = pairedComparisons
+        self.c1BroadcastSnapshot = c1BroadcastSnapshot
     }
 
     enum CodingKeys: String, CodingKey {
         case id, titleIt, createdAt, isExampleReplay, vehicleModel, variantId, vin, adapterName
         case ecuIdentities, dtcs, markers, samples, channelHealthSnapshot, analysisResults
         case imaRecords, flightRecorder, regenEventsLog, regenEvents, healthReport
-        case calibrationVerification, koeoDPFZero, pairedComparisons
+        case calibrationVerification, koeoDPFZero, pairedComparisons, c1BroadcastSnapshot
     }
 
     public init(from decoder: Decoder) throws {
@@ -103,6 +106,7 @@ public struct RecordedSession: Codable, Sendable, Equatable, Identifiable {
         calibrationVerification = try c.decodeIfPresent(CalibrationVerificationReport.self, forKey: .calibrationVerification)
         koeoDPFZero = try c.decodeIfPresent(KOEODPFZeroCalibration.self, forKey: .koeoDPFZero)
         pairedComparisons = try c.decodeIfPresent([PairedSignalComparison].self, forKey: .pairedComparisons) ?? []
+        c1BroadcastSnapshot = try c.decodeIfPresent(C1CANBroadcastSnapshot.self, forKey: .c1BroadcastSnapshot)
     }
 }
 
@@ -258,6 +262,12 @@ public enum ReportExporter {
         if let zero = session.koeoDPFZero {
             md += String(format: "\n- **Zero ΔP DPF registrato a KOEO (motore spento %.0f rpm)**: `%+.1f mbar` (%d campioni, grezzo `%@`)", zero.verifiedEngineOffRPM, zero.offsetMbar, zero.sampleCount, zero.rawHexSamples.joined(separator: " / "))
         }
+        if let bc = session.c1BroadcastSnapshot {
+            let pStr = bc.oilPressureBar.map { String(format: "%.1f bar", $0) } ?? "n/d"
+            let tStr = bc.oilTemperatureC.map { String(format: "%.0f °C", $0) } ?? "n/d"
+            let mStr = bc.dpfRegenModeDescriptionIt ?? "n/d"
+            md += "\n- **Broadcast C1-CAN 11-bit (`0x4B2` / `0x5AE`)**: Pressione olio `\(pStr)` · Temp. olio `\(tStr)` · Stato DPF/NSC `\(mStr)`"
+        }
 
         md += "\n\n## 1. Centraline Identificate\n"
         if session.ecuIdentities.isEmpty {
@@ -267,13 +277,19 @@ public enum ReportExporter {
                 md += "- **\(id.ecu)** (\(id.protocolDescription)): HW `\(id.boschHw ?? "-")` / FCA `\(id.fcaHw ?? "-")` · SW `\(id.swNumber ?? "-")` · CAL `\(id.calNumber ?? "-")`\n"
             }
         }
+        if let ipc = session.flightRecorder?.ipcServiceHistory {
+            md += "- **Storico Service IPC (`18DA60F1`)**: Ultimo service `\(ipc.lastServiceDateFormatted ?? "-")` · Totale service `\(ipc.totalServicesCount.map(String.init) ?? "-")` · Residui `\(ipc.kmRemainingToNextService.map { String(format: "%.0f km", $0) } ?? "-")` / `\(ipc.daysRemainingToNextService.map { "\($0) gg" } ?? "-")`\n"
+        }
+        if let rf = session.flightRecorder?.rfhubSecurityAudit {
+            md += "- **Audit Chiavi RFHUB (`18DAC7F1`)**: Chiavi memorizzate `\(rf.programmedKeysCount.map(String.init) ?? "-")` · Radiocomandi `\(rf.programmedRemotesCount.map(String.init) ?? "-")`" + (rf.securityWarningIt.map { " — **\($0)**" } ?? "") + "\n"
+        }
 
         md += "\n## 2. Codici Guasto (DTC)\n"
         if session.dtcs.isEmpty {
             md += "- Nessun codice guasto rilevato.\n"
         } else {
             for d in session.dtcs {
-                md += "- **\(d.code)** [\(d.ecu) · \(d.serviceOrigin) · Stato `0x\(d.statusByteHex)`]: \(d.titleIt) (\(d.flags.summaryIt))\n"
+                md += "- **\(d.displayCodeWithFTB)** [\(d.ecu) · \(d.serviceOrigin) · Stato `0x\(d.statusByteHex)`]: \(d.titleIt) (\(d.flags.summaryIt))\n"
             }
         }
 

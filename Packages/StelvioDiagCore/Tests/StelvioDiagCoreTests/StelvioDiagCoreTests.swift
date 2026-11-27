@@ -685,4 +685,123 @@ final class StelvioDiagCoreTests: XCTestCase {
         XCTAssertEqual(pSkewed.first?.status, .excessiveSkew)
         XCTAssertNil(pSkewed.first?.deviationMeasuredMinusTarget)
     }
+
+    func test13_OpenSourceGiorgioUpgrades_Catalog133_Broadcast04B2And05AE_BCM1902Filter_NRC78_IPCService_RFHUBKeys_And_ProxiInspector() async throws {
+        let bundle = try CatalogLoader.loadBundledCatalog()
+        let byId = Dictionary(uniqueKeysWithValues: bundle.parameters.map { ($0.id, $0) })
+
+        // 1. Catalogo esteso: 18 moduli Giorgio (C1-CAN / C2-CAN A6 / BH-CAN A5) e 133 parametri (inclusi Continental DCU 18DA01F1 e open-source PIDs)
+        XCTAssertEqual(bundle.modules.count, 18)
+        XCTAssertGreaterThanOrEqual(bundle.parameters.count, 133)
+        XCTAssertEqual(byId["cand_scr_adblue_level"]?.canRequestHeader, "18DA01F1")
+        XCTAssertEqual(byId["cand_scr_adblue_level"]?.didOrPidHex, "D97C")
+        XCTAssertEqual(byId["cand_scr_adblue_liters"]?.canRequestHeader, "18DA01F1")
+        XCTAssertNotNil(byId["ecm_ibs_charge_pct"])
+        XCTAssertNotNil(byId["ecm_fuel_tank_liters"])
+        XCTAssertNotNil(byId["ipc_service_km_remaining"])
+        XCTAssertNotNil(byId["rfhub_tpms_sf_fl"])
+        XCTAssertNotNil(byId["calc_km_since_oil_change"])
+
+        // Verifica calcolo km dall'ultimo cambio olio
+        let kmSinceOil = AppCalculatedEvaluator.evaluate(
+            definitionId: "calc_km_since_oil_change",
+            valuesByParamId: ["ecm_odometer": 118_420.5, "ecm_oil_last_change_km": 108_400.0]
+        )
+        XCTAssertEqual(kmSinceOil ?? -1, 10_020.5, accuracy: 0.01)
+
+        // 2. ISO-TP: filtraggio NRC 0x78 (ResponsePending) prima della risposta finale e pass-through frame broadcast 11-bit (4B2, 5AE)
+        let pendingThenValid = ISOTPReassembler.parseRawELMResponse(
+            "18DAF140 03 7F 22 78\r18DAF140 04 62 01 31 02>",
+            defaultHeader: "18DAF140"
+        )
+        XCTAssertEqual(pendingThenValid.count, 1)
+        XCTAssertEqual(pendingThenValid.first?.payload, [0x62, 0x01, 0x31, 0x02])
+
+        let broadcast4B2 = ISOTPReassembler.parseRawELMResponse("4B2 00 4C 81 C0 00 00 00 00>", defaultHeader: "4B2")
+        XCTAssertEqual(broadcast4B2.count, 1)
+        XCTAssertEqual(broadcast4B2.first?.canSourceHeader, "4B2")
+        XCTAssertEqual(broadcast4B2.first?.payload.count, 8)
+
+        // 3. BCM $19 02: scarto record non-guasto con solo 0x40 (testNotCompletedSinceLastClear) e conservazione FTB (es. P244B-00)
+        let mixed1902Payload: [UInt8] = [
+            0x59, 0x02, 0xAF,
+            0x90, 0x11, 0x15, 0x40, // B1011-15 con solo 0x40 -> NON è un guasto, va ignorato
+            0x90, 0x12, 0x00, 0x10, // B1012-00 con solo 0x10 -> NON è un guasto, va ignorato
+            0x24, 0x4B, 0x00, 0x2F  // P244B-00 con 0x2F -> guasto reale confermato/attivo
+        ]
+        let decodedDTCs = DTCDecoder.decodeUDS1902(payload: mixed1902Payload, ecu: "BCM", catalog: bundle.dtcs)
+        XCTAssertEqual(decodedDTCs.count, 1)
+        XCTAssertEqual(decodedDTCs.first?.displayCodeWithFTB, "P244B-00")
+
+        // 4. Decodifica broadcast C1-CAN 0x4B2 (Pressione/Temperatura Olio) e 0x5AE (DPF & NSC Euro 6b) + sessione passiva ELM
+        let dec4B2 = try XCTUnwrap(C1CANBroadcastDecoder.decode04B2([0x00, 0x4C, 0x21, 0xC0, 0x00, 0x00, 0x00, 0x00]))
+        XCTAssertEqual(dec4B2.oilPressureBar, 3.8, accuracy: 0.01)
+        XCTAssertEqual(dec4B2.oilTempC, 95.0, accuracy: 0.01)
+        XCTAssertFalse(dec4B2.minWarning)
+
+        let dec5AENSC = try XCTUnwrap(C1CANBroadcastDecoder.decode05AE([0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00]))
+        XCTAssertEqual(dec5AENSC.modeRaw, 3)
+        XCTAssertTrue(dec5AENSC.modeDescriptionIt.contains("NSC De-NOx"))
+
+        let template = try XCTUnwrap(bundle.replaySessions.first)
+        let replay = ReplayTransport(template: template)
+        _ = try await replay.connect(adapterId: "OS-TEST")
+        let driver = ELM327SessionDriver(transport: replay)
+        _ = try await driver.initializeELM()
+
+        let c1Snap = await driver.readPassiveC1CANBroadcastSnapshot()
+        XCTAssertEqual(c1Snap.oilPressureBar ?? -1, 2.8, accuracy: 0.01)
+        XCTAssertEqual(c1Snap.oilTemperatureC ?? -999, 82.0, accuracy: 0.01)
+        XCTAssertEqual(c1Snap.dpfRegenModeRaw, 0)
+        let historyAfterBroadcast = await replay.sentCommandsHistory
+        XCTAssertTrue(historyAfterBroadcast.suffix(4).contains("ATSP7"), "Il driver deve sempre ripristinare ATSP7 UDS 29-bit dopo ATMA 11-bit")
+
+        // 5. Storico Service IPC (data BCD 222801) & Audit Sicurezza Chiavi RFHUB (220102, incluso alert >2 chiavi e modalità skip immobilizer)
+        let frFull = await ECUDeepInspectionService.readFlightRecorder(driver: driver, includeRFHUBKeyAudit: true)
+        XCTAssertEqual(frFull.ipcServiceHistory?.lastServiceDateFormatted, "15/03/2026")
+        XCTAssertEqual(frFull.ipcServiceHistory?.totalServicesCount, 7)
+        XCTAssertEqual(frFull.ipcServiceHistory?.kmRemainingToNextService ?? -1, 20_000.0, accuracy: 0.1)
+        XCTAssertEqual(frFull.ipcServiceHistory?.daysRemainingToNextService, 330)
+        XCTAssertEqual(frFull.rfhubSecurityAudit?.programmedKeysCount, 2)
+        XCTAssertNil(frFull.rfhubSecurityAudit?.securityWarningIt)
+
+        let extraKeyAudit = RFHUBSecurityAuditSnapshot(programmedKeysCount: 3, lastUsedKeySlot: 3, programmedRemotesCount: 3, lastUsedRemoteSlot: 3)
+        XCTAssertNotNil(extraKeyAudit.securityWarningIt)
+
+        let frSkippedRF = await ECUDeepInspectionService.readFlightRecorder(driver: driver, includeRFHUBKeyAudit: false)
+        XCTAssertNil(frSkippedRF.rfhubSecurityAudit)
+
+        // 6. Ispettore Backup PROXI in Sola Lettura (157 byte pre-MY20, Byte 88 CC warning, Byte 156 bit 4 Euro paddle safe bitmask)
+        var proxiBytes = [UInt8](repeating: 0x00, count: 157)
+        proxiBytes[57] = 0x02 // Byte 58: comfort windows ON
+        proxiBytes[62] = 0x03 // Byte 63: 80Ah 680A Diesel
+        proxiBytes[87] = 0xCC // Byte 88: DNA + Race Tipo 2
+        proxiBytes[114] = 0x15 // Byte 115: Dual USB CarPlay
+        proxiBytes[125] = 0x00 // Byte 126: After-wipe ON (bit 5 = 0)
+        proxiBytes[155] = 0x14 // Byte 156: NAFTA paddle (bit 4 = 1) + nibble 0x04 preservato
+        let proxiHex = proxiBytes.map { String(format: "%02X", $0) }.joined(separator: " ")
+        let proxiReport = try XCTUnwrap(ProxiConfigurationInspector.inspectHexBackup(proxiHex))
+        XCTAssertEqual(proxiReport.byteCount, 157)
+        XCTAssertGreaterThanOrEqual(proxiReport.decodedFindings.count, 6)
+        XCTAssertTrue(proxiReport.warningsIt.contains { $0.contains("Byte 88 = CC") })
+        XCTAssertEqual(ProxiConfigurationInspector.computeSingleBitChange(originalByte: 0x14, bitIndex: 4, setHigh: false), 0x04)
+
+        // 7. Export AI llms.txt & JSON includono Broadcast C1-CAN, Storico IPC, Audit RFHUB e FTB DTC
+        let exportSession = RecordedSession(
+            titleIt: "OpenSource Upgrade Export",
+            isExampleReplay: true,
+            vehicleModel: "Alfa Romeo Stelvio 2.2 JTDm (949)",
+            variantId: "stelvio-949-22jtdm-210-e6b-g142",
+            vin: "ZARFAHBN0J7000000",
+            adapterName: "KONNWEI",
+            ecuIdentities: [],
+            dtcs: decodedDTCs,
+            flightRecorder: frFull,
+            c1BroadcastSnapshot: c1Snap
+        )
+        let aiMd = LLMDiagnosticExporter.exportLLMsContextMarkdown(session: exportSession, parametersById: byId)
+        let aiJson = LLMDiagnosticExporter.exportStructuredAIJSON(session: exportSession, parametersById: byId)
+        XCTAssertTrue(aiMd.contains("0x4B2") && aiMd.contains("2.8 bar") && aiMd.contains("15/03/2026") && aiMd.contains("P244B-00"))
+        XCTAssertTrue(aiJson.contains("oilPressureBar") && (aiJson.contains("15\\/03\\/2026") || aiJson.contains("15/03/2026")))
+    }
 }

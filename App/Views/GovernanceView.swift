@@ -151,6 +151,67 @@ struct GovernanceView: View {
                         }
                     }
                 }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Analizzatore Backup PROXI (Sola Lettura)")
+                        .font(.subheadline.bold())
+                    Text("Decodifica offline i byte noti Giorgio 949/952 (58, 63, 88, 115, 126, 156, 166) senza trasmettere alcuna scrittura sul bus CAN.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+
+                    TextField("Incolla backup esadecimale PROXI (157–260 byte)", text: $viewModel.proxiHexInput, axis: .vertical)
+                        .lineLimit(2...5)
+                        .font(.caption.monospaced())
+                        .textInputAutocapitalization(.characters)
+
+                    HStack {
+                        Button("Analizza Backup PROXI") {
+                            viewModel.inspectProxiHexBackup()
+                        }
+                        .buttonStyle(.bordered)
+                        .font(.caption)
+
+                        Button("Carica esempio 157 byte") {
+                            viewModel.loadSampleProxiHexForDemo()
+                        }
+                        .buttonStyle(.bordered)
+                        .font(.caption)
+                    }
+
+                    if let status = viewModel.proxiInspectorStatusIt {
+                        Text(status)
+                            .font(.caption2.bold())
+                            .foregroundStyle(.blue)
+                    }
+
+                    if let report = viewModel.proxiBackupReport {
+                        Text(report.layoutFamilyIt)
+                            .font(.caption.bold())
+                        ForEach(report.decodedFindings) { item in
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text("Byte \(item.mesByteNumber)").font(.caption.bold().monospaced())
+                                    Spacer()
+                                    Text("0x\(item.rawHex) (\(item.binaryBits))")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text(item.featureNameIt).font(.caption.bold())
+                                Text(item.decodedStateIt).font(.caption).foregroundStyle(.blue)
+                                Text(item.engineeringNoteIt).font(.caption2).foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        ForEach(report.warningsIt, id: \.self) { warn in
+                            Text("• \(warn)")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
+                .padding(.top, 4)
             }
 
             DisclosureGroup("Test attuatori") {

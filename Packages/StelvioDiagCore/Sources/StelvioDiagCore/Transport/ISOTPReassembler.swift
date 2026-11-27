@@ -86,7 +86,7 @@ public enum ISOTPReassembler {
             guard !bytes.isEmpty else { continue }
 
             // Rileva header CAN 29-bit troncato a metà sulla seriale BLE (es. "F1 10 05 62 38 0A 01 56" dove manca "18DA")
-            if bytes.count >= 3, bytes[0] == 0xF1, [0x10, 0x18, 0x28, 0x2A, 0x3A, 0x40, 0x60, 0xC7, 0xDA].contains(bytes[1]) {
+            if bytes.count >= 3, bytes[0] == 0xF1, [0x10, 0x18, 0x1A, 0x1E, 0x28, 0x2A, 0x2B, 0x3A, 0x40, 0x58, 0x60, 0x74, 0x80, 0x98, 0x9A, 0xC7, 0xDA].contains(bytes[1]) {
                 flatMessages.append(
                     ReassembledISOTPMessage(
                         canSourceHeader: defaultHeader,
@@ -95,6 +95,12 @@ public enum ISOTPReassembler {
                         errorReasonIt: "Frame CAN parziale (header 29-bit troncato su seriale BLE: \(bytes.prefix(3).map { String(format: "%02X", $0) }.joined(separator: " ")))"
                     )
                 )
+                continue
+            }
+
+            // Se l'header è un ID broadcast CAN 11-bit a 3 cifre non diagnostico (es. 4B2, 5AE, 1F7, 107), restituisce gli 8 byte dati grezzi senza interpretare il primo nibble come PCI ISO-TP
+            if sourceHeader.count == 3, let stdId = UInt16(sourceHeader, radix: 16), !(0x7E0...0x7EF).contains(stdId) {
+                flatMessages.append(ReassembledISOTPMessage(canSourceHeader: sourceHeader, payload: bytes, isTruncated: false, errorReasonIt: nil))
                 continue
             }
 
@@ -161,7 +167,24 @@ public enum ISOTPReassembler {
             }
         }
 
-        return flatMessages
+        // Filtra eventuali frame UDS transitori `7F <SID> 78` (RequestCorrectlyReceived-ResponsePending) quando la stessa ECU ha inviato anche la risposta finale nel medesimo scambio
+        let nonPendingSources = Set(
+            flatMessages.compactMap { msg -> String? in
+                guard !msg.payload.isEmpty else { return nil }
+                if msg.payload.count >= 3 && msg.payload[0] == 0x7F && msg.payload[2] == 0x78 {
+                    return nil
+                }
+                return msg.canSourceHeader.uppercased()
+            }
+        )
+        let filteredMessages = flatMessages.filter { msg in
+            if msg.payload.count >= 3 && msg.payload[0] == 0x7F && msg.payload[2] == 0x78 {
+                return !nonPendingSources.contains(msg.canSourceHeader.uppercased())
+            }
+            return true
+        }
+
+        return filteredMessages
     }
 
     public static func parseHexBytes(_ str: String) -> [UInt8] {

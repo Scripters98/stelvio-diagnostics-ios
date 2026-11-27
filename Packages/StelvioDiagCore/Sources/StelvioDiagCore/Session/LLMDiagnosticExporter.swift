@@ -35,6 +35,7 @@ public enum LLMDiagnosticExporter {
         public let dtcs: [DTCRecord]
         public let imaRecords: [InjectorIMARecord]
         public let flightRecorder: ECUFlightRecorderSnapshot?
+        public let c1BroadcastSnapshot: C1CANBroadcastSnapshot?
         public let regenEvents: [String]
         public let markers: [ReplayMarker]
         public let parameterSummaries: [ParameterSummary]
@@ -82,8 +83,9 @@ public enum LLMDiagnosticExporter {
         out += """
 
         \n## 2. Vincoli Hardware/Firmware Specifici (Anti-Allucinazione AI)
-        - **Variante `10SW021276` (`G141_V3`) / `10SW043727` (`G142_V1`)**: motorizzazione **2.2 JTDm 210 CV Q4 Euro 6b con NSC + DPF**, **SENZA AdBlue/SCR**. Non suggerire controlli su iniettore urea o serbatoio AdBlue se la variante è `e6b`.
-        - **Pressione Olio**: questa variante Euro 6b usa pressostato bistadio (`22194D`) + solenoide pompa variabile (`22194F`), **non** dispone di trasduttore analogico in bar: eventuale verifica in bar richiede manometro meccanico.
+        - **Variante `10SW021276` (`G141_V3`) / `10SW043727` (`G142_V1`)**: motorizzazione **2.2 JTDm 210 CV Q4 Euro 6b con NSC + DPF**, **SENZA AdBlue/SCR**. Non suggerire controlli su iniettore urea o serbatoio AdBlue se la variante è `e6b` (il modulo DCU Continental `18DA01F1` è presente solo sulle Euro 6d).
+        - **Pressione e Temperatura Olio**: via UDS `$22` questa variante espone pressostato bistadio (`22194D`) e solenoide pompa variabile (`22194F`, mentre `22130A`/`221302` sono esclusivi del 2.0T Multiair benzina); tuttavia su broadcast C1-CAN 11-bit (`0x4B2` sui pin 6/14 a 500 kbps) la centralina pubblica pressione olio in bar e temperatura olio in °C quando viene eseguita la lettura passiva.
+        - **Stati Rigenerazione DPF & Purga NSC Euro 6b**: sul frame C1-CAN `0x5AE` (e DID candidato `2218E5`) i valori `3 = NSC De-NOx` e `4 = NSC De-SOx` indicano purghe termiche del catalizzatore accumulo NOx Euro 6b, da non confondere con rigenerazioni antiparticolato fallite (`1 = DPF LO`, `2 = DPF HI`).
         - **Allineamento Boost**: `221959` (obiettivo) e `22195A` (misurato MAP) sono entrambi in **mbar assoluti**, confrontati con barometrica `221956` (~1000 mbar s.l.m.).
         - **Logica DPF `10SW043727` (`G142_V1`)**: residuo fisiologico a fine rigenerazione pari a `3.5–4.9 g` (~20%, `PFltLd_mSotResi_CUR`); il ramo `PFltLd_swtFlwRstnRgn_C = 1` può innescare rigenerazioni brevi (~3 min) se il `ΔP 2218E2` ha deriva KOEO (`> 2 mbar`) o se è stato eseguito un reset *Sostituzione DPF* (`223806`) su filtro usato.
         - **Sicurezza**: in presenza di dati normali senza DTC né scostamenti, segnalare esplicitamente che la sola diagnosi OBD non basta e indicare prove fisiche indipendenti.
@@ -100,6 +102,22 @@ public enum LLMDiagnosticExporter {
         }
         if let fr = session.flightRecorder {
             out += "\n- **Scatola Nera EDC17C69**: Odometro ECU `\(fr.ecuOdometerKm.map { String(format: "%.1f km", $0) } ?? "-")` · Ultima Flash `\(fr.lastProgrammingOdometerKm.map { String(format: "%.1f km", $0) } ?? "-")` · N° Programmazioni `\(fr.programmingCounter.map(String.init) ?? "-")` · Fuorigiri `\(fr.overRevCounter.map(String.init) ?? "-")` (max `\(fr.maxRecordedRPM.map { "\($0) rpm" } ?? "-")`) · Tagliandi Olio `\(fr.oilChangesCount.map(String.init) ?? "-")` (ultimo `\(fr.lastOilChangeKm.map { String(format: "%.1f km", $0) } ?? "-")`)"
+            if let ipc = fr.ipcServiceHistory {
+                out += "\n- **Storico Service IPC (`18DA60F1`)**: Ultimo service `\(ipc.lastServiceDateFormatted ?? "-")` · Totale service `\(ipc.totalServicesCount.map(String.init) ?? "-")` · Km residui `\(ipc.kmRemainingToNextService.map { String(format: "%.0f km", $0) } ?? "-")` · Giorni residui `\(ipc.daysRemainingToNextService.map { "\($0) gg" } ?? "-")`"
+            }
+            if let rf = fr.rfhubSecurityAudit {
+                out += "\n- **Audit Sicurezza RFHUB (`18DAC7F1`)**: Chiavi memorizzate `\(rf.programmedKeysCount.map(String.init) ?? "-")` (slot ultima `\(rf.lastUsedKeySlot.map(String.init) ?? "-")`) · Radiocomandi `\(rf.programmedRemotesCount.map(String.init) ?? "-")`"
+                if let warn = rf.securityWarningIt {
+                    out += " — **\(warn)**"
+                }
+            }
+        }
+        if let bc = session.c1BroadcastSnapshot {
+            let pStr = bc.oilPressureBar.map { String(format: "%.1f bar", $0) } ?? "-"
+            let tStr = bc.oilTemperatureC.map { String(format: "%.0f °C", $0) } ?? "-"
+            let minWarn = bc.oilMinWarningActive.map { $0 ? "ATTIVA" : "spenta" } ?? "-"
+            let modeStr = bc.dpfRegenModeDescriptionIt ?? "-"
+            out += "\n- **Broadcast C1-CAN 11-bit (`0x4B2` / `0x5AE`)**: Pressione Olio `\(pStr)` · Temp. Olio `\(tStr)` · Spia Min Olio `\(minWarn)` (`\(bc.rawFrame04B2Hex ?? "-")`) · Stato DPF/NSC `\(modeStr)` (`\(bc.rawFrame05AEHex ?? "-")`)"
         }
 
         if !session.imaRecords.isEmpty {
@@ -115,7 +133,7 @@ public enum LLMDiagnosticExporter {
             out += "- 0 DTC memorizzati o pendenti.\n"
         } else {
             for d in session.dtcs {
-                out += "- **\(d.code)** [\(d.ecu) · \(d.serviceOrigin) · `0x\(d.statusByteHex)`]: \(d.titleIt) — *\(d.flags.summaryIt)*\n"
+                out += "- **\(d.displayCodeWithFTB)** [\(d.ecu) · \(d.serviceOrigin) · `0x\(d.statusByteHex)`]: \(d.titleIt) — *\(d.flags.summaryIt)*\n"
                 for ff in d.freezeFrame {
                     out += "  - Freeze Frame: \(ff.labelIt) = `\(ff.valueFormatted)`\n"
                 }
@@ -192,8 +210,9 @@ public enum LLMDiagnosticExporter {
             adapterLabel: redactPersonalData ? "Adattatore OBD BLE (oscurato)" : session.adapterName,
             firmwareConstraints: [
                 "Bosch EDC17C69 Alfa Romeo Stelvio 2.2 JTDm 210CV Q4",
-                "Variante Euro 6b NSC priva di sistema AdBlue/SCR",
-                "Nessun sensore pressione olio analogico in bar: solo switch 22194D e stadio solenoide 22194F",
+                "Variante Euro 6b NSC priva di sistema AdBlue/SCR (DCU 18DA01F1 solo su Euro 6d)",
+                "Via UDS $22 solo switch olio 22194D e stadio pompa 22194F; pressione/temperatura olio reali disponibili da broadcast passivo C1-CAN 0x4B2",
+                "Broadcast C1-CAN 0x5AE distingue rigenerazione DPF (1/2) da purga NSC Euro 6b De-NOx (3) e De-SOx (4)",
                 "Boost 221959/22195A in mbar assoluti confrontati con barometrica 221956"
             ],
             busTiming: busTiming,
@@ -202,6 +221,7 @@ public enum LLMDiagnosticExporter {
             dtcs: session.dtcs,
             imaRecords: session.imaRecords,
             flightRecorder: sanitizeFlightRecorder(session.flightRecorder, redact: redactPersonalData),
+            c1BroadcastSnapshot: session.c1BroadcastSnapshot,
             regenEvents: session.regenEventsLog,
             markers: session.markers,
             parameterSummaries: summaries,
@@ -301,7 +321,9 @@ public enum LLMDiagnosticExporter {
             overRevTimeSec: fr.overRevTimeSec,
             oilChangesCount: fr.oilChangesCount,
             lastOilChangeKm: fr.lastOilChangeKm,
-            ignitionTotalHours: fr.ignitionTotalHours
+            ignitionTotalHours: fr.ignitionTotalHours,
+            ipcServiceHistory: fr.ipcServiceHistory,
+            rfhubSecurityAudit: fr.rfhubSecurityAudit
         )
     }
 }

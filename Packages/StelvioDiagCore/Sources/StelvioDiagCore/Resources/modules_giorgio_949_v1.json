@@ -1,11 +1,11 @@
 {
-  "catalogVersion": "1.0.0",
-  "platform": "Alfa Romeo Stelvio (949) - Piattaforma Giorgio",
-  "source": "MultiECUScan 5.5 Supported Vehicles List + Analisi UDS 29-bit ISO 15765-4",
+  "catalogVersion": "1.2.0",
+  "platform": "Alfa Romeo Stelvio (949) - Piattaforma Giorgio (3 reti CAN: C1 500k, C2 500k, BH 125k)",
+  "source": "MultiECUScan 5.5 Supported Vehicles List + Analisi UDS 29-bit ISO 15765-4 + Studio Open-Source BACCAble / GiuliaAndStelvioDPFMonitor",
   "modules": [
     {
       "id": "ecm",
-      "nameIt": "Centralina Motore (ECM) Bosch EDC17C69",
+      "nameIt": "Centralina Motore (ECM) Bosch EDC17C69 CF6",
       "shortName": "ECM",
       "canBus": "C1-CAN (Pin 6/14, 500 kbps)",
       "requiredAdapterCable": "Diretto (nessun adattatore)",
@@ -18,7 +18,7 @@
       "supportsAdjustmentsInSpec": true,
       "requiresSGWUnlockForWrites": true,
       "expectedOnE6b210": true,
-      "notesIt": "Raggiungibile direttamente su pin 6/14 con KONNWEI ELM327 BLE (`ATSP7`, `ATSH 18DA10F1`, `ATCRA 18DAF110`). Lettura INFO/DTC/PRM permessa anche con SGW presente; scritture/attuatori/reset bloccati da SGW e privi di specifiche ODX pubbliche."
+      "notesIt": "Raggiungibile direttamente su pin 6/14 con KONNWEI ELM327 BLE (`ATSP7`, `ATSH 18DA10F1`, `ATCRA 18DAF110`). Lettura INFO/DTC/PRM sempre permessa anche con SGW presente; trasmette inoltre in broadcast 11-bit su C1-CAN i pacchetti `0x4B2` (pressione/temperatura olio) e `0x5AE` (stato rigenerazione DPF/NSC)."
     },
     {
       "id": "obd",
@@ -49,10 +49,27 @@
       "supportsDTC": true,
       "supportsParams": true,
       "supportsActuatorsInSpec": false,
-      "supportsAdjustmentsInSpec": false,
+      "supportsAdjustmentsInSpec": true,
       "requiresSGWUnlockForWrites": true,
       "expectedOnE6b210": true,
-      "notesIt": "Su C1-CAN diretto. MultiECUScan indica INFO/DTC/PRM."
+      "notesIt": "Su C1-CAN diretto. Espone temperatura olio cambio (`2204FE`), coppia ingresso (`221018`) e modalità DNA (`220518`/`220540`)."
+    },
+    {
+      "id": "esm",
+      "nameIt": "Selettore Marcia Elettronico ZF (ESM)",
+      "shortName": "ESM",
+      "canBus": "C1-CAN (Pin 6/14, 500 kbps)",
+      "requiredAdapterCable": "Diretto (nessun adattatore)",
+      "requestHeader": "18DA1EF1",
+      "responseHeader": "18DAF11E",
+      "supportsInfo": true,
+      "supportsDTC": true,
+      "supportsParams": true,
+      "supportsActuatorsInSpec": true,
+      "supportsAdjustmentsInSpec": true,
+      "requiresSGWUnlockForWrites": true,
+      "expectedOnE6b210": true,
+      "notesIt": "Modulo leva cambio elettronica ZF su tunnel centrale (C1-CAN diretto; broadcast leva `0x192`)."
     },
     {
       "id": "bcm",
@@ -69,11 +86,11 @@
       "supportsAdjustmentsInSpec": true,
       "requiresSGWUnlockForWrites": true,
       "expectedOnE6b210": true,
-      "notesIt": "Detiene il file configurazione PROXI della vettura e tensione IBS (DID 221004 / 221005)."
+      "notesIt": "Master della configurazione PROXI, stato chiave (`220131`), selettore luci (`220133`) e sensore batteria IBS (`221004` / `221005`). Per i DTC usare maschera `19 02 0D` per evitare i >130 record `0x40` non-guasto."
     },
     {
       "id": "ipc",
-      "nameIt": "Quadro Strumenti TFT (IPC)",
+      "nameIt": "Quadro Strumenti TFT Bosch/Continental (IPC)",
       "shortName": "IPC",
       "canBus": "C1-CAN (Pin 6/14, 500 kbps)",
       "requiredAdapterCable": "Diretto (nessun adattatore)",
@@ -86,11 +103,11 @@
       "supportsAdjustmentsInSpec": true,
       "requiresSGWUnlockForWrites": true,
       "expectedOnE6b210": true,
-      "notesIt": "Coinvolto nell'allineamento PROXI (lampeggio contachilometri se disallineato)."
+      "notesIt": "Espone luminosità (`220104`), stato cicalino cinture (`2255A0`) e storico tagliandi Service (`222800`, `222801`, `220101`, `222807`). Lampeggia l'odometro se il bit `SysEOLsts` (`0x356` byte 4 bit 2) segnala disallineamento PROXI."
     },
     {
       "id": "awd",
-      "nameIt": "Ripartitore Q4 Magna (AWD / DTCM)",
+      "nameIt": "Ripartitore Trazione Integrale Q4 Magna (AWD / DTCM)",
       "shortName": "AWD",
       "canBus": "C1-CAN (Pin 6/14, 500 kbps)",
       "requiredAdapterCable": "Diretto (nessun adattatore)",
@@ -100,14 +117,14 @@
       "supportsDTC": true,
       "supportsParams": true,
       "supportsActuatorsInSpec": false,
-      "supportsAdjustmentsInSpec": false,
+      "supportsAdjustmentsInSpec": true,
       "requiresSGWUnlockForWrites": true,
       "expectedOnE6b210": true,
-      "notesIt": "Presente su Stelvio Q4 210 CV."
+      "notesIt": "Ripartitore attivo Magna Q4 presente di serie su Stelvio 2.2 JTDm 210 CV Q4."
     },
     {
       "id": "rfhub",
-      "nameIt": "Radio Frequency Hub Continental (RFHUB / TPMS)",
+      "nameIt": "Radio Frequency Hub Continental (RFHUB / TPMS / Keyless)",
       "shortName": "RFHUB",
       "canBus": "C1-CAN (Pin 6/14, 500 kbps)",
       "requiredAdapterCable": "Diretto (nessun adattatore)",
@@ -120,7 +137,24 @@
       "supportsAdjustmentsInSpec": true,
       "requiresSGWUnlockForWrites": true,
       "expectedOnE6b210": true,
-      "notesIt": "Gestisce chiavi Keyless e pressioni/temperature pneumatici (2240B1..2240B4)."
+      "notesIt": "Gestisce TPMS (`2240B1..2240B4`, `2231D0..2231D3`) e conteggio chiavi/telecomandi (`220102`, `2240A4`). ATTENZIONE: non inviare sessioni `$10`/`$27`/`$3E` a motore spento se è installato un antifurto CAN esterno (es. BACCAble Immobilizer)."
+    },
+    {
+      "id": "dasm",
+      "nameIt": "Radar Frontale Assistenza Guida Bosch (DASM / ACC+ / FCW)",
+      "shortName": "DASM",
+      "canBus": "C1-CAN (Pin 6/14, 500 kbps)",
+      "requiredAdapterCable": "Diretto (nessun adattatore)",
+      "requestHeader": "18DA06F1",
+      "responseHeader": "18DAF106",
+      "supportsInfo": true,
+      "supportsDTC": true,
+      "supportsParams": true,
+      "supportsActuatorsInSpec": true,
+      "supportsAdjustmentsInSpec": true,
+      "requiresSGWUnlockForWrites": true,
+      "expectedOnE6b210": true,
+      "notesIt": "Radar frontale FCW / Adaptive Cruise Control Bosch su C1-CAN diretto."
     },
     {
       "id": "scr_dosing",
@@ -128,8 +162,8 @@
       "shortName": "SCR",
       "canBus": "C1-CAN (Pin 6/14, 500 kbps)",
       "requiredAdapterCable": "Diretto (nessun adattatore)",
-      "requestHeader": "18DA3AF1",
-      "responseHeader": "18DAF13A",
+      "requestHeader": "18DA01F1",
+      "responseHeader": "18DAF101",
       "supportsInfo": true,
       "supportsDTC": true,
       "supportsParams": true,
@@ -137,12 +171,12 @@
       "supportsAdjustmentsInSpec": true,
       "requiresSGWUnlockForWrites": true,
       "expectedOnE6b210": false,
-      "notesIt": "Assente su Stelvio 2.2 Euro 6b con NSC. Presente solo su varianti Euro 6d / AdBlue."
+      "notesIt": "Assente su Stelvio 2.2 Euro 6b (dotata di catalizzatore NSC De-NOx/De-SOx). Presente solo su varianti Euro 6d-TEMP / 6d (`22D97C` %, `22D930` L)."
     },
     {
       "id": "abs_c2",
-      "nameIt": "ABS Continental MK C1 / EPS / Airbag ORC / CDCM",
-      "shortName": "C2-CAN",
+      "nameIt": "Impianto Frenante Integrato Continental MK C1 (ABS / BSM)",
+      "shortName": "ABS",
       "canBus": "C2-CAN (Pin 12/13, 500 kbps)",
       "requiredAdapterCable": "Cavo adattatore A6 Grigio",
       "requestHeader": "18DA28F1",
@@ -154,12 +188,80 @@
       "supportsAdjustmentsInSpec": true,
       "requiresSGWUnlockForWrites": true,
       "expectedOnE6b210": true,
-      "notesIt": "NON raggiungibile con adattatore KONNWEI OBD2 standard pin 6/14 senza cavo adattatore Grigio (A6)."
+      "notesIt": "Brake-by-wire Continental MK C1 su C2-CAN (pin 12/13). Richiede cavo A6 Grigio; la connessione diagnostica può accendere temporaneamente le spie ABS."
+    },
+    {
+      "id": "cdcm_c2",
+      "nameIt": "Chassis Domain Control Module (CDCM)",
+      "shortName": "CDCM",
+      "canBus": "C2-CAN (Pin 12/13, 500 kbps)",
+      "requiredAdapterCable": "Cavo adattatore A6 Grigio",
+      "requestHeader": "18DA2BF1",
+      "responseHeader": "18DAF12B",
+      "supportsInfo": true,
+      "supportsDTC": true,
+      "supportsParams": true,
+      "supportsActuatorsInSpec": true,
+      "supportsAdjustmentsInSpec": true,
+      "requiresSGWUnlockForWrites": true,
+      "expectedOnE6b210": true,
+      "notesIt": "Coordinatore dinamica telaio/sospensioni su C2-CAN (richiede cavo A6 Grigio)."
+    },
+    {
+      "id": "eps_c2",
+      "nameIt": "Servosterzo Elettrico ZF (EPS)",
+      "shortName": "EPS",
+      "canBus": "C2-CAN (Pin 12/13, 500 kbps)",
+      "requiredAdapterCable": "Cavo adattatore A6 Grigio",
+      "requestHeader": "18DA2AF1",
+      "responseHeader": "18DAF12A",
+      "supportsInfo": true,
+      "supportsDTC": true,
+      "supportsParams": true,
+      "supportsActuatorsInSpec": false,
+      "supportsAdjustmentsInSpec": true,
+      "requiresSGWUnlockForWrites": true,
+      "expectedOnE6b210": true,
+      "notesIt": "Guida elettrica ZF su C2-CAN (`22083C` angolo sterzo). Richiede cavo A6 Grigio."
+    },
+    {
+      "id": "orc_c2",
+      "nameIt": "Centralina Airbag / Ritenuta Occupanti Bosch (ORC)",
+      "shortName": "ORC",
+      "canBus": "C2-CAN (Pin 12/13, 500 kbps)",
+      "requiredAdapterCable": "Cavo adattatore A6 Grigio",
+      "requestHeader": "18DA58F1",
+      "responseHeader": "18DAF158",
+      "supportsInfo": true,
+      "supportsDTC": true,
+      "supportsParams": true,
+      "supportsActuatorsInSpec": false,
+      "supportsAdjustmentsInSpec": true,
+      "requiresSGWUnlockForWrites": true,
+      "expectedOnE6b210": true,
+      "notesIt": "Modulo Airbag Bosch su C2-CAN (richiede cavo A6 Grigio)."
+    },
+    {
+      "id": "half_pam_c2",
+      "nameIt": "Telecamera Corsia Bosch (HALF) & Parcheggio Bosch (PAM)",
+      "shortName": "HALF/PAM",
+      "canBus": "C2-CAN (Pin 12/13, 500 kbps)",
+      "requiredAdapterCable": "Cavo adattatore A6 Grigio",
+      "requestHeader": "18DA74F1",
+      "responseHeader": "18DAF174",
+      "supportsInfo": true,
+      "supportsDTC": true,
+      "supportsParams": true,
+      "supportsActuatorsInSpec": false,
+      "supportsAdjustmentsInSpec": true,
+      "requiresSGWUnlockForWrites": true,
+      "expectedOnE6b210": true,
+      "notesIt": "Sistemi ADAS telecamera parabrezza e centralina sensori parcheggio su C2-CAN (cavo A6 Grigio)."
     },
     {
       "id": "etm_bh",
-      "nameIt": "AlfaConnect ETM / Clima TRW / Sedili / Portellone",
-      "shortName": "BH-CAN",
+      "nameIt": "Infotainment Marelli AlfaConnect Radio/Nav (ETM)",
+      "shortName": "ETM",
       "canBus": "BH-CAN (Pin 3/11, 125 kbps)",
       "requiredAdapterCable": "Cavo adattatore A5 Blu",
       "requestHeader": "18DA80F1",
@@ -171,7 +273,41 @@
       "supportsAdjustmentsInSpec": true,
       "requiresSGWUnlockForWrites": true,
       "expectedOnE6b210": true,
-      "notesIt": "NON raggiungibile con adattatore KONNWEI OBD2 standard pin 6/14 senza cavo adattatore Blu (A5). Obbligatorio per propagazione completa allineamento PROXI."
+      "notesIt": "Su rete comfort BH-CAN a 125 kbps (pin 3/11). Richiede cavo adattatore Blu (A5) e interfaccia capace di 125 kbps."
+    },
+    {
+      "id": "hvac_bh",
+      "nameIt": "Climatizzatore Automatico Bizona TRW (HVAC)",
+      "shortName": "HVAC",
+      "canBus": "BH-CAN (Pin 3/11, 125 kbps)",
+      "requiredAdapterCable": "Cavo adattatore A5 Blu",
+      "requestHeader": "18DA98F1",
+      "responseHeader": "18DAF198",
+      "supportsInfo": true,
+      "supportsDTC": true,
+      "supportsParams": true,
+      "supportsActuatorsInSpec": true,
+      "supportsAdjustmentsInSpec": true,
+      "requiresSGWUnlockForWrites": true,
+      "expectedOnE6b210": true,
+      "notesIt": "Modulo clima automatico TRW su BH-CAN 125 kbps (richiede cavo A5 Blu)."
+    },
+    {
+      "id": "plgm_bh",
+      "nameIt": "Portellone Elettrico Brose (PLGM) & Comfort Sedili Bitron",
+      "shortName": "PLGM",
+      "canBus": "BH-CAN (Pin 3/11, 125 kbps)",
+      "requiredAdapterCable": "Cavo adattatore A5 Blu",
+      "requestHeader": "18DA9AF1",
+      "responseHeader": "18DAF19A",
+      "supportsInfo": true,
+      "supportsDTC": true,
+      "supportsParams": true,
+      "supportsActuatorsInSpec": false,
+      "supportsAdjustmentsInSpec": true,
+      "requiresSGWUnlockForWrites": true,
+      "expectedOnE6b210": true,
+      "notesIt": "Moduli carrozzeria Stelvio su BH-CAN 125 kbps (richiede cavo A5 Blu; obbligatorio per propagazione completa PROXI)."
     }
   ]
 }

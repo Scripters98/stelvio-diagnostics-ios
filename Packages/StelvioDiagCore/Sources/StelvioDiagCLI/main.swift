@@ -372,7 +372,23 @@ struct StelvioDiagCLI {
         try check(dpfItem?.summaryIt == "DPF — dati parziali. Pressione differenziale assente" && dpfItem?.status == .partialData, "Criterio 5: pagella DPF dati parziali")
         print("  [PASS] 10. Criteri di accettazione (0.52% non confermata, DID inatteso 223835/6218A5, 0 mbar vs timeout vs scaduto, disconnessione -> indeterminato, pagella DPF dati parziali)")
 
-        print("\nESITO SELF-TEST: 10/10 GRUPPI VERIFICATI CON 0 ERRORI.")
+        // Test 11: Upgrade Open-Source Piattaforma Giorgio (18 moduli, 133 parametri, Broadcast 0x4B2/0x5AE, filtro BCM $19 02 0x40, NRC 0x78, IPC BCD, RFHUB Keys & PROXI Inspector)
+        try check(bundle.modules.count == 18 && bundle.parameters.count >= 133, "18 moduli Giorgio e >=133 parametri")
+        let pendingFiltered = ISOTPReassembler.parseRawELMResponse("18DAF140 03 7F 22 78\r18DAF140 04 62 01 31 02>", defaultHeader: "18DAF140")
+        try check(pendingFiltered.count == 1 && pendingFiltered[0].payload == [0x62, 0x01, 0x31, 0x02], "Filtro NRC 0x78 ResponsePending")
+        let bcmFiltered = DTCDecoder.decodeUDS1902(payload: [0x59, 0x02, 0xAF, 0x90, 0x11, 0x15, 0x40, 0x24, 0x4B, 0x00, 0x2F], ecu: "BCM", catalog: bundle.dtcs)
+        try check(bcmFiltered.count == 1 && bcmFiltered[0].displayCodeWithFTB == "P244B-00", "Filtro BCM 0x40 e conservazione FTB")
+        let c1Snap = await optDriver.readPassiveC1CANBroadcastSnapshot()
+        try check(abs((c1Snap.oilPressureBar ?? -1) - 2.8) < 0.01 && abs((c1Snap.oilTemperatureC ?? -999) - 82.0) < 0.01, "Broadcast C1-CAN 0x4B2 olio 2.8 bar / 82°C")
+        try check(flightRec.ipcServiceHistory?.lastServiceDateFormatted == "15/03/2026" && flightRec.rfhubSecurityAudit?.programmedKeysCount == 2, "Storico Service IPC BCD + Audit Chiavi RFHUB")
+        var demoProxi = [UInt8](repeating: 0x00, count: 157)
+        demoProxi[87] = 0xAC
+        demoProxi[155] = 0x14
+        let pRep = ProxiConfigurationInspector.inspectHexBackup(demoProxi.map { String(format: "%02X", $0) }.joined(separator: " "))
+        try check(pRep?.byteCount == 157 && ProxiConfigurationInspector.computeSingleBitChange(originalByte: 0x14, bitIndex: 4, setHigh: false) == 0x04, "Ispettore PROXI 157 byte e calcolo singolo bit")
+        print("  [PASS] 11. Upgrade Open-Source Giorgio 949 (18 moduli, 133 parametri, Broadcast 0x4B2/0x5AE, BCM 0x40, NRC 0x78, IPC Service, RFHUB Keys & PROXI Sola Lettura)")
+
+        print("\nESITO SELF-TEST: 11/11 GRUPPI VERIFICATI CON 0 ERRORI.")
     }
 
     static func runAutoAuthVerification(bundle _: DiagnosticCatalogBundle) async throws {

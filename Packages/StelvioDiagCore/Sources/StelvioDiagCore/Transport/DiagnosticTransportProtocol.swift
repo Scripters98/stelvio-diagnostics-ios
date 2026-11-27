@@ -68,6 +68,7 @@ public actor ReplayTransport: DiagnosticTransportProtocol {
     private let template: ReplaySessionTemplate
     private var frameIndex: Int = 0
     private var currentHeader: String = "18DA10F1"
+    private var currentCRAFilter: String = ""
     private var connected: Bool = false
     private var faultRules: [FaultInjectionRule]
     private var simulatedCommandDelayMs: Double
@@ -179,7 +180,10 @@ public actor ReplayTransport: DiagnosticTransportProtocol {
             }
         }
 
-        // Comandi AT ELM327
+        // Comandi AT ELM327 o interruzione monitor (`X`)
+        if baseCmd == "X" {
+            return "STOPPED>"
+        }
         if baseCmd.hasPrefix("AT") {
             return handleATCommand(cmd)
         }
@@ -269,6 +273,16 @@ public actor ReplayTransport: DiagnosticTransportProtocol {
         case "22380E": return "\(respHdr) 62 38 0E 11 5B F0>" // 113,764.8 km
         case "223814": return "\(respHdr) 62 38 14 06 DE A8 80>"
         case "221009": return "\(respHdr) 62 10 09 00 B4>"
+        case "222801": return "\(respHdr) 62 28 01 20 26 03 15>" // 15/03/2026 su IPC
+        case "222800": return "\(respHdr) 62 28 00 07>" // 7 tagliandi IPC
+        case "220101": return "\(respHdr) 62 01 01 03 0D 40>" // 20,000.0 km al service IPC
+        case "222807": return "\(respHdr) 62 28 07 01 4A>" // 330 giorni al service IPC
+        case "220102": return "\(respHdr) 62 01 02 00 00 02 01>" // 2 chiavi RFHUB, slot #1
+        case "2240A4": return "\(respHdr) 62 40 A4 02 01 00>" // 2 telecomandi RFHUB, slot #1
+        case "220131": return "\(respHdr) 62 01 31 04>" // Quadro MAR acceso
+        case "2255A0": return "\(respHdr) 62 55 A0 01>" // Cicalino cinture ON
+        case "2219BD": return "\(respHdr) 62 19 BD 55>" // 85% IBS in ECM
+        case "221001": return "\(respHdr) 62 10 01 B0>" // ~69% serbatoio
         default: break
         }
 
@@ -293,6 +307,24 @@ public actor ReplayTransport: DiagnosticTransportProtocol {
         if cmd == "ATI" { return "\(template.adapterIdentity.elmVersion)>" }
         if cmd == "AT@1" { return "\(template.adapterIdentity.deviceChipDescription)>" }
         if cmd == "ATRV" { return String(format: "%.1fV>", template.adapterIdentity.obdPin16Voltage ?? 12.6) }
+        if cmd.hasPrefix("ATCRA") {
+            currentCRAFilter = cmd.replacingOccurrences(of: "ATCRA", with: "").trimmingCharacters(in: .whitespaces)
+            return "OK>"
+        }
+        if cmd == "ATAR" {
+            currentCRAFilter = ""
+            return "OK>"
+        }
+        if cmd == "ATMA" || cmd == "ATMR 4B2" || cmd == "ATMA 4B2" {
+            if currentCRAFilter == "5AE" {
+                return "5AE 00 00 00 00 00 00 00 00>"
+            }
+            // Byte0=0x28, Byte1=0x38 (rawPress=28 -> 2.8 bar), Byte2=0x1E, Byte3=0x80 (rawTemp=122 -> 82 °C)
+            return "4B2 28 38 1E 80 00 00 00 00>"
+        }
+        if cmd == "ATMR 5AE" || cmd == "ATMA 5AE" {
+            return "5AE 00 00 00 00 00 00 00 00>"
+        }
         if cmd.hasPrefix("ATSH") {
             let arg = cmd.replacingOccurrences(of: "ATSH", with: "").trimmingCharacters(in: .whitespaces)
             if arg.count == 6 { currentHeader = "18" + arg }

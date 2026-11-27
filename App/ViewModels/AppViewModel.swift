@@ -59,14 +59,16 @@ enum TelemetryPreset: String, CaseIterable, Identifiable {
             return [
                 "ecm_rpm", "ecm_coolant_temp", "ecm_fuel_temp",
                 "ecm_oil_degradation", "ecm_oil_pressure_switch", "ecm_oil_pump_stage",
-                "ecm_oil_level_mm", "ecm_oil_changes_count", "ecm_oil_last_change_km",
-                "ecm_oil_next_change_km", "ecm_glow_plug_cmd", "ecm_fuel_water_sensor"
+                "ecm_oil_level_mm", "ecm_oil_changes_count", "ecm_oil_changes_manual",
+                "ecm_oil_last_change_km", "ecm_oil_next_change_km", "calc_km_since_oil_change",
+                "ecm_glow_plug_cmd", "ecm_fuel_water_sensor"
             ]
         case .transmissionIbsTpms:
             return [
                 "ecm_rpm", "ecm_speed", "ecm_gear",
                 "tcm_gearbox_oil_temp", "tcm_torque_nm", "tcm_dna_mode", "calc_power_cv",
-                "bcm_voltage_module", "bcm_voltage_ibs", "bcm_soc_ibs", "bcm_current_ibs", "bcm_temp_ibs",
+                "ecm_ibs_charge_pct", "bcm_voltage_module", "bcm_voltage_ibs", "bcm_soc_ibs", "bcm_current_ibs", "bcm_temp_ibs",
+                "ipc_service_km_remaining", "ipc_service_days_remaining",
                 "tpms_press_fl", "tpms_temp_fl", "tpms_press_fr", "tpms_press_rl", "tpms_press_rr"
             ]
         }
@@ -93,6 +95,13 @@ final class AppViewModel: ObservableObject {
     @Published var dtcs: [DTCRecord] = []
     @Published var imaRecords: [InjectorIMARecord] = []
     @Published var flightRecorder: ECUFlightRecorderSnapshot?
+    @Published var includeRFHUBKeyAudit: Bool = true
+    @Published var c1BroadcastSnapshot: C1CANBroadcastSnapshot?
+    @Published var isReadingC1Broadcast: Bool = false
+    @Published var c1BroadcastStatusIt: String?
+    @Published var proxiHexInput: String = ""
+    @Published var proxiBackupReport: ProxiBackupInspectionReport?
+    @Published var proxiInspectorStatusIt: String?
     @Published var imaDraftInput: String = ""
     @Published var imaValidationOutcomeIt: String?
     /// Campioni per la dashboard: mantiene sempre l'ultimo valore VALIDATO per ciascun parametro (non sovrascritto da timeout o DID errati), oppure l'ultimo tentativo fallito se non c'è mai stata una lettura valida.
@@ -360,6 +369,8 @@ final class AppViewModel: ObservableObject {
         dtcs = []
         imaRecords = []
         flightRecorder = nil
+        c1BroadcastSnapshot = nil
+        c1BroadcastStatusIt = nil
         busTimingSnapshot = nil
         activeSymptomAnalyses = []
         healthReport = nil
@@ -497,10 +508,18 @@ final class AppViewModel: ObservableObject {
         if let v4 = latestSamples["ecm_inj_corr_4"]?.value { corrMap[4] = v4 }
         let records = await ECUDeepInspectionService.readInjectorIMACodes(driver: drv, latestCorrections: corrMap)
         guard !Task.isCancelled else { return }
-        let recorder = await ECUDeepInspectionService.readFlightRecorder(driver: drv)
+        let recorder = await ECUDeepInspectionService.readFlightRecorder(
+            driver: drv,
+            includeRFHUBKeyAudit: includeRFHUBKeyAudit
+        )
         guard !Task.isCancelled else { return }
         imaRecords = records
         flightRecorder = recorder
+        if stack.isReplayMode {
+            let bc = await drv.readPassiveC1CANBroadcastSnapshot()
+            guard !Task.isCancelled else { return }
+            c1BroadcastSnapshot = bc
+        }
     }
 
     func scanAllECUDTCs() {
@@ -752,8 +771,57 @@ final class AppViewModel: ObservableObject {
             healthReport: healthReport,
             calibrationVerification: calibrationVerification,
             koeoDPFZero: koeoDPFZero,
-            pairedComparisons: pairedComparisons
+            pairedComparisons: pairedComparisons,
+            c1BroadcastSnapshot: c1BroadcastSnapshot
         )
+    }
+
+    /// Esegue in sola lettura un ascolto passivo dei frame C1-CAN 11-bit (`0x4B2` pressione/temp. olio e `0x5AE` stato DPF/NSC), ripristinando sempre `ATSP7` UDS 29-bit.
+    func readC1BroadcastSnapshot() {
+        guard let driver, sessionReady, !isReadingC1Broadcast else {
+            c1BroadcastStatusIt = "Connetti prima l'adattatore OBD o avvia una sessione Replay."
+            return
+        }
+        let wasPolling = isPolling
+        if wasPolling { stopPolling() }
+        isReadingC1Broadcast = true
+        c1BroadcastStatusIt = "Ascolto passivo C1-CAN 500 kbps (`0x4B2` / `0x5AE`) in corso…"
+        Task {
+            let snap = await driver.readPassiveC1CANBroadcastSnapshot()
+            self.c1BroadcastSnapshot = snap
+            if snap.oilPressureBar != nil || snap.dpfRegenModeRaw != nil {
+                self.c1BroadcastStatusIt = "Broadcast C1-CAN letto e sessione UDS 29-bit ripristinata."
+            } else {
+                self.c1BroadcastStatusIt = "Nessun frame 0x4B2/0x5AE intercettato entro il timeout (verificare quadro MAR / motore avviato)."
+            }
+            self.isReadingC1Broadcast = false
+            if wasPolling { self.startPolling() }
+        }
+    }
+
+    /// Analizza in sola lettura un backup esadecimale PROXI (157–260 byte) senza alcuna scrittura sul veicolo.
+    func inspectProxiHexBackup() {
+        if let report = ProxiConfigurationInspector.inspectHexBackup(proxiHexInput) {
+            proxiBackupReport = report
+            proxiInspectorStatusIt = "Backup PROXI analizzato in sola lettura (\(report.byteCount) byte · \(report.decodedFindings.count) parametri decodificati)."
+        } else {
+            proxiBackupReport = nil
+            proxiInspectorStatusIt = "Inserisci un backup esadecimale PROXI valido (almeno 64 byte, tipicamente 157–260 byte da MultiECUScan/AlfaOBD)."
+        }
+    }
+
+    /// Carica un backup PROXI dimostrativo da 157 byte (Stelvio 949 2.2 JTDm Q4 Euro 6b OEM) e avvia la decodifica offline.
+    func loadSampleProxiHexForDemo() {
+        var sample = [UInt8](repeating: 0x00, count: 157)
+        sample[0] = 0x33; sample[1] = 0x32; sample[2] = 0x31; sample[3] = 0x39
+        sample[57] = 0x02  // Byte 58: Cristalli comfort ON
+        sample[62] = 0x03  // Byte 63: Batteria 80Ah 680A Diesel EFB/AGM
+        sample[87] = 0xAC  // Byte 88: Selettore Alfa DNA OEM Tipo 1
+        sample[114] = 0x15 // Byte 115: Hub Doppio USB CarPlay / Android Auto
+        sample[125] = 0x00 // Byte 126: After-wipe attivo (bit 5 = 0)
+        sample[155] = 0x04 // Byte 156: Palette ZF 8HP logica Europea (bit 4 = 0)
+        proxiHexInput = sample.map { String(format: "%02X", $0) }.joined(separator: " ")
+        inspectProxiHexBackup()
     }
 
     func saveCurrentSession() {

@@ -482,8 +482,31 @@ public enum AppCalculatedEvaluator {
             let baro = valuesByParamId["ecm_baro_pressure"] ?? 1000.0
             return (boostAbs - baro) / 1000.0
 
+        case "calc_km_since_oil_change":
+            guard let odo = valuesByParamId["ecm_odometer"] ?? valuesByParamId["ecm_odometer_hires"],
+                  let lastOil = valuesByParamId["ecm_oil_last_change_km"] else {
+                return nil
+            }
+            return max(0.0, odo - lastOil)
+
         default:
             return nil
+        }
+    }
+}
+
+/// Decodifica testuale dello stato rigenerazione DPF / NSC Euro 6b (`0..7`) condiviso tra broadcast `0x5AE` (bit 4..2) e DID candidato `2218E5`.
+public enum EDC17DPFStatusDecoder {
+    public static func describe(rawMode: Int) -> String {
+        switch rawMode {
+        case 0: return "Nessuna rigenerazione attiva (0)"
+        case 1: return "Rigenerazione DPF Bassa Intensità — DPF LO (1)"
+        case 2: return "Rigenerazione DPF Ordinaria Alta Temp. — DPF HI (2)"
+        case 3: return "Rigenerazione Catalizzatore NSC De-NOx (3)"
+        case 4: return "Desolfatazione Termica NSC De-SOx (4)"
+        case 5: return "Riscaldamento SCR — HeatUp (5)"
+        case 6: return "Inattiva / Post-ciclo (6)"
+        default: return "Stato sconosciuto (\(rawMode))"
         }
     }
 }

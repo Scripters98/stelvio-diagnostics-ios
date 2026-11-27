@@ -418,7 +418,7 @@ public actor ELM327SessionDriver {
         var collected: [DTCRecord] = []
         try await setTargetHeadersUnlocked(requestHeader: "18DA10F1", responseHeader: "18DAF110")
 
-        if let rawUDS = try? await transport.sendCommand("1902AF", timeoutSec: max(2.5, currentHostTimeoutSec)) {
+        if let rawUDS = try? await transport.sendCommand("19020D", timeoutSec: max(2.5, currentHostTimeoutSec)) {
             for msg in ISOTPReassembler.parseRawELMResponse(rawUDS, defaultHeader: "18DAF110") where !msg.isTruncated {
                 collected.append(contentsOf: DTCDecoder.decodeUDS1902(payload: msg.payload, ecu: "ECM", catalog: catalog))
             }
@@ -450,7 +450,8 @@ public actor ELM327SessionDriver {
         for mod in modules where mod.id != "obd" && !mod.requiredAdapterCable.contains("A5") && !mod.requiredAdapterCable.contains("A6") {
             let expectedResp = mod.responseHeader.contains("*") ? nil : mod.responseHeader
             guard (try? await setTargetHeadersUnlocked(requestHeader: mod.requestHeader, responseHeader: expectedResp)) != nil else { continue }
-            if let raw = try? await transport.sendCommand("1902AF", timeoutSec: 2.2) {
+            // Maschera 0x0D (testFailed | pendingDTC | confirmedDTC): evita il dump da >500 byte di record 0x40 `testNotCompleted` sul BCM 949
+            if let raw = try? await transport.sendCommand("19020D", timeoutSec: 2.5) {
                 for msg in ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: mod.responseHeader) where !msg.isTruncated {
                     let recs = DTCDecoder.decodeUDS1902(payload: msg.payload, ecu: mod.shortName, catalog: catalog)
                     for r in recs where !seenIds.contains(r.id) {
@@ -550,6 +551,7 @@ public actor ELM327SessionDriver {
                 ecu: dtc.ecu,
                 serviceOrigin: dtc.serviceOrigin,
                 statusByteHex: dtc.statusByteHex,
+                failureTypeByteHex: dtc.failureTypeByteHex,
                 flags: dtc.flags,
                 severity: dtc.severity,
                 probableCausesIt: dtc.probableCausesIt,
@@ -949,6 +951,75 @@ public actor ELM327SessionDriver {
         try await setTargetHeadersUnlocked(requestHeader: requestHeader, responseHeader: responseHeader)
         let raw = try await transport.sendCommand(hexCommand, timeoutSec: timeoutSec)
         return ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: responseHeader ?? "18DAF110")
+    }
+
+    /// Ascolto passivo in SOLA LETTURA dei frame broadcast 11-bit su C1-CAN (Pin 6/14, 500 kbps):
+    /// legge `0x4B2` (pressione e temperatura olio motore 2.2 JTDm) e `0x5AE` (stato rigenerazione DPF/NSC `0..7`),
+    /// ripristinando sempre il protocollo UDS 29-bit (`ATSP7` + `ATCAF1` + `ATAR`) al termine.
+    public func readPassiveC1CANBroadcastSnapshot() async -> C1CANBroadcastSnapshot {
+        await acquireBusLock()
+        defer { releaseBusLock() }
+
+        var oilPress: Double?
+        var oilTemp: Double?
+        var oilMin: Bool?
+        var oilOver: Bool?
+        var raw4B2: String?
+        var dpfDirty: Bool?
+        var regenRaw: Int?
+        var regenDesc: String?
+        var raw5AE: String?
+
+        _ = try? await transport.sendCommand("ATSP6", timeoutSec: 1.5)
+        _ = try? await transport.sendCommand("ATCAF0", timeoutSec: 1.5)
+        _ = try? await transport.sendCommand("ATH1", timeoutSec: 1.5)
+
+        if (try? await transport.sendCommand("ATCRA 4B2", timeoutSec: 1.5)) != nil {
+            if let r = try? await transport.sendCommand("ATMA", timeoutSec: 1.4),
+               let msg = ISOTPReassembler.parseRawELMResponse(r, defaultHeader: "4B2").first(where: { $0.payload.count >= 4 }) {
+                raw4B2 = msg.payloadHex
+                if let dec = C1CANBroadcastDecoder.decode04B2(msg.payload) {
+                    oilPress = dec.oilPressureBar
+                    oilTemp = dec.oilTempC
+                    oilMin = dec.minWarning
+                    oilOver = dec.overfillWarning
+                }
+            }
+            _ = try? await transport.sendCommand("X", timeoutSec: 0.6)
+        }
+
+        if (try? await transport.sendCommand("ATCRA 5AE", timeoutSec: 1.5)) != nil {
+            if let r = try? await transport.sendCommand("ATMA", timeoutSec: 1.6),
+               let msg = ISOTPReassembler.parseRawELMResponse(r, defaultHeader: "5AE").first(where: { $0.payload.count >= 6 }) {
+                raw5AE = msg.payloadHex
+                if let dec = C1CANBroadcastDecoder.decode05AE(msg.payload) {
+                    dpfDirty = dec.dpfDirty
+                    regenRaw = dec.modeRaw
+                    regenDesc = dec.modeDescriptionIt
+                }
+            }
+            _ = try? await transport.sendCommand("X", timeoutSec: 0.6)
+        }
+
+        // Ripristina sempre rigorosamente la sessione UDS 29-bit a 500 kbps
+        _ = try? await transport.sendCommand("ATSP7", timeoutSec: 1.5)
+        _ = try? await transport.sendCommand("ATCAF1", timeoutSec: 1.5)
+        _ = try? await transport.sendCommand("ATAR", timeoutSec: 1.5)
+        currentHeader = ""
+        currentCRA = ""
+
+        return C1CANBroadcastSnapshot(
+            capturedAt: Date(),
+            oilPressureBar: oilPress,
+            oilTemperatureC: oilTemp,
+            oilMinWarningActive: oilMin,
+            oilOverfillWarningActive: oilOver,
+            rawFrame04B2Hex: raw4B2,
+            dpfDirtyLampActive: dpfDirty,
+            dpfRegenModeRaw: regenRaw,
+            dpfRegenModeDescriptionIt: regenDesc,
+            rawFrame05AEHex: raw5AE
+        )
     }
 
     private func recordBusLatencyAndAdaptUnlocked(latencyMs: Double, hadTimeoutOrNoData: Bool) async {
