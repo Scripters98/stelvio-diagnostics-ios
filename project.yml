@@ -1,0 +1,48 @@
+name: StelvioDiag
+options:
+  bundleIdPrefix: it.alfaromeo
+  deploymentTarget:
+    iOS: "17.0"
+  defaultConfig: Release
+
+packages:
+  StelvioDiagCore:
+    path: Packages/StelvioDiagCore
+
+targets:
+  StelvioDiag:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: App
+        excludes:
+          - Info.plist
+    dependencies:
+      - package: StelvioDiagCore
+        product: StelvioDiagCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: it.alfaromeo.stelviodiag
+        INFOPLIST_FILE: App/Info.plist
+        SWIFT_VERSION: "6.0"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+  StelvioDiagTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: AppTests
+    dependencies:
+      - target: StelvioDiag
+      - package: StelvioDiagCore
+        product: StelvioDiagCore
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES

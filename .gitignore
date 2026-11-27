@@ -1,0 +1,44 @@
+# Binari ECU proprietari, calibrazioni e definizioni private (MAI committare)
+*.bin
+*.ori
+*.mod
+*.e2p
+*.eep
+*.xdf
+*.kp
+*.ols
+*.a2l
+*.odx
+*.odx-*
+*.pdx
+*.sgo
+*.frf
+
+# Certificati Apple, profili di provisioning e segreti
+*.p12
+*.cer
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+.env
+.env.*
+*secret*
+*password*
+
+# Artefatti Xcode, SwiftPM e build
+.DS_Store
+.build/
+.swiftpm/
+build/
+DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+*.xcarchive/
+*.ipa
+*.dSYM.zip
+xcuserdata/
+
+# Esportazioni locali utente / VIN reali
+exports/
+sessions_local/

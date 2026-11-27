@@ -1,0 +1,285 @@
+import Foundation
+
+public enum Endianness: String, Codable, Sendable {
+    case big
+    case little
+}
+
+/// Natura del segnale: sensore fisico, target comandato, stima ECU o calcolo locale dell'app.
+public enum SignalKind: String, Codable, Sendable {
+    case sensorMeasured
+    case commandedTarget
+    case ecuEstimate
+    case appCalculated
+    case statusCounter
+
+    public var labelIt: String {
+        switch self {
+        case .sensorMeasured: return "Rilevato da sensore"
+        case .commandedTarget: return "Obiettivo comandato"
+        case .ecuEstimate: return "Stima / modello ECU"
+        case .appCalculated: return "Calcolo app"
+        case .statusCounter: return "Stato / contatore"
+        }
+    }
+}
+
+/// Livello di verifica documentale e binaria del parametro.
+public enum VerificationLevel: String, Codable, Sendable {
+    case verifiedBinaryAndSource
+    case standardSAEISO
+    case candidateUnverified
+    case notApplicableVariant
+
+    public var labelIt: String {
+        switch self {
+        case .verifiedBinaryAndSource: return "Verificato (ROM + fonte)"
+        case .standardSAEISO: return "Standard SAE J1979"
+        case .candidateUnverified: return "Variabile candidata (non verificata)"
+        case .notApplicableVariant: return "Non applicabile a questa variante"
+        }
+    }
+
+    public var isSelectableByDefault: Bool {
+        self == .verifiedBinaryAndSource || self == .standardSAEISO
+    }
+}
+
+/// Origine dichiarata per ogni lettura di tensione elettrica.
+public enum VoltageOrigin: String, Codable, Sendable {
+    case obdPin16ELM
+    case obdControlModule0142
+    case ecmInternal221955
+    case bcmIBS221005
+
+    public var labelIt: String {
+        switch self {
+        case .obdPin16ELM: return "Presa OBD Pin 16 (ELM ATRV)"
+        case .obdControlModule0142: return "Modulo controllo OBD ($01 42)"
+        case .ecmInternal221955: return "Centralina Motore ECM ($22 1955)"
+        case .bcmIBS221005: return "Sensore batteria IBS su BCM ($22 1005)"
+        }
+    }
+}
+
+public struct SourceReference: Codable, Sendable, Equatable {
+    public let sourceName: String
+    public let sectionOrPage: String
+    public let version: String
+    public let date: String
+    public let applicability: String
+    public let testResult: String
+
+    public init(
+        sourceName: String,
+        sectionOrPage: String,
+        version: String,
+        date: String,
+        applicability: String,
+        testResult: String
+    ) {
+        self.sourceName = sourceName
+        self.sectionOrPage = sectionOrPage
+        self.version = version
+        self.date = date
+        self.applicability = applicability
+        self.testResult = testResult
+    }
+}
+
+public struct ParameterDefinition: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let nameIt: String
+    public let shortNameIt: String
+    public let categoryIt: String
+    public let ecu: String
+    public let canRequestHeader: String
+    public let canResponseHeader: String
+    public let serviceHex: String
+    public let didOrPidHex: String
+    public let expectedByteCount: Int
+    public let byteOffset: Int
+    public let lengthBytes: Int
+    public let endianness: Endianness
+    public let isSigned: Bool
+    public let scale: Double
+    public let offset: Double
+    public let unit: String
+    public let minValid: Double
+    public let maxValid: Double
+    public let invalidRawSentinels: [Int]
+    public let signalKind: SignalKind
+    public let verificationLevel: VerificationLevel
+    public let voltageOrigin: VoltageOrigin?
+    public let independentPhysicalCheckIt: String?
+    public let applicableVariants: [String]
+    public let sourceReference: SourceReference
+
+    public var requestHexCommand: String {
+        "\(serviceHex)\(didOrPidHex)".uppercased()
+    }
+
+    public init(
+        id: String,
+        nameIt: String,
+        shortNameIt: String,
+        categoryIt: String,
+        ecu: String,
+        canRequestHeader: String,
+        canResponseHeader: String,
+        serviceHex: String,
+        didOrPidHex: String,
+        expectedByteCount: Int,
+        byteOffset: Int,
+        lengthBytes: Int,
+        endianness: Endianness,
+        isSigned: Bool,
+        scale: Double,
+        offset: Double,
+        unit: String,
+        minValid: Double,
+        maxValid: Double,
+        invalidRawSentinels: [Int],
+        signalKind: SignalKind,
+        verificationLevel: VerificationLevel,
+        voltageOrigin: VoltageOrigin? = nil,
+        independentPhysicalCheckIt: String? = nil,
+        applicableVariants: [String],
+        sourceReference: SourceReference
+    ) {
+        self.id = id
+        self.nameIt = nameIt
+        self.shortNameIt = shortNameIt
+        self.categoryIt = categoryIt
+        self.ecu = ecu
+        self.canRequestHeader = canRequestHeader
+        self.canResponseHeader = canResponseHeader
+        self.serviceHex = serviceHex
+        self.didOrPidHex = didOrPidHex
+        self.expectedByteCount = expectedByteCount
+        self.byteOffset = byteOffset
+        self.lengthBytes = lengthBytes
+        self.endianness = endianness
+        self.isSigned = isSigned
+        self.scale = scale
+        self.offset = offset
+        self.unit = unit
+        self.minValid = minValid
+        self.maxValid = maxValid
+        self.invalidRawSentinels = invalidRawSentinels
+        self.signalKind = signalKind
+        self.verificationLevel = verificationLevel
+        self.voltageOrigin = voltageOrigin
+        self.independentPhysicalCheckIt = independentPhysicalCheckIt
+        self.applicableVariants = applicableVariants
+        self.sourceReference = sourceReference
+    }
+}
+
+public enum DecodingOutcome: Sendable, Equatable {
+    case valid(value: Double, rawInt: Int, rawHex: String)
+    case truncated(expectedBytes: Int, actualBytes: Int, rawHex: String)
+    case negativeResponse(serviceHex: String, nrcHex: String, descriptionIt: String)
+    case sentinelUnavailable(rawInt: Int, rawHex: String)
+    case outOfRange(value: Double, minValid: Double, maxValid: Double, rawHex: String)
+}
+
+public enum ParameterDecoder {
+    /// Decodifica una risposta UDS ($62 DID ... / $41 PID ...) secondo la definizione del catalogo.
+    public static func decode(payload: [UInt8], definition: ParameterDefinition) -> DecodingOutcome {
+        let hexString = payload.map { String(format: "%02X", $0) }.joined(separator: " ")
+
+        if payload.count >= 3, payload[0] == 0x7F {
+            let sid = String(format: "%02X", payload[1])
+            let nrc = payload[2]
+            let nrcHex = String(format: "%02X", nrc)
+            return .negativeResponse(
+                serviceHex: sid,
+                nrcHex: nrcHex,
+                descriptionIt: UDSNegativeResponse.describe(nrc: nrc)
+            )
+        }
+
+        let headerLength: Int
+        if definition.serviceHex.uppercased() == "22" {
+            let expectedSid: UInt8 = 0x62
+            guard payload.count >= 3, payload[0] == expectedSid else {
+                return .truncated(expectedBytes: 3 + definition.byteOffset + definition.lengthBytes, actualBytes: payload.count, rawHex: hexString)
+            }
+            headerLength = 3
+        } else if definition.serviceHex.uppercased() == "01" {
+            let expectedSid: UInt8 = 0x41
+            guard payload.count >= 2, payload[0] == expectedSid else {
+                return .truncated(expectedBytes: 2 + definition.byteOffset + definition.lengthBytes, actualBytes: payload.count, rawHex: hexString)
+            }
+            headerLength = 2
+        } else {
+            headerLength = 2
+        }
+
+        let dataBytes = Array(payload.dropFirst(headerLength))
+        let requiredSliceEnd = definition.byteOffset + definition.lengthBytes
+
+        // Tolleriamo eventuale risposta ridotta per DID 18E2 (se l'adattatore o una variante restituisce 1 byte al posto di 2 ma almeno i byte richiesti ci sono).
+        guard dataBytes.count >= requiredSliceEnd else {
+            return .truncated(expectedBytes: requiredSliceEnd, actualBytes: dataBytes.count, rawHex: hexString)
+        }
+
+        let slice = Array(dataBytes[definition.byteOffset..<requiredSliceEnd])
+        var rawUnsigned: UInt64 = 0
+        switch definition.endianness {
+        case .big:
+            for b in slice {
+                rawUnsigned = (rawUnsigned << 8) | UInt64(b)
+            }
+        case .little:
+            for (idx, b) in slice.enumerated() {
+                rawUnsigned |= UInt64(b) << (idx * 8)
+            }
+        }
+
+        let rawInt: Int
+        if definition.isSigned {
+            let bitWidth = slice.count * 8
+            let signBit = UInt64(1) << (bitWidth - 1)
+            if (rawUnsigned & signBit) != 0 {
+                let mask = (bitWidth == 64) ? UInt64.max : ((UInt64(1) << bitWidth) - 1)
+                let neg = Int64(bitPattern: rawUnsigned | (~mask))
+                rawInt = Int(neg)
+            } else {
+                rawInt = Int(rawUnsigned)
+            }
+        } else {
+            rawInt = Int(rawUnsigned)
+        }
+
+        if definition.invalidRawSentinels.contains(rawInt) {
+            return .sentinelUnavailable(rawInt: rawInt, rawHex: hexString)
+        }
+
+        let value = Double(rawInt) * definition.scale + definition.offset
+        if value < definition.minValid || value > definition.maxValid {
+            return .outOfRange(value: value, minValid: definition.minValid, maxValid: definition.maxValid, rawHex: hexString)
+        }
+
+        return .valid(value: value, rawInt: rawInt, rawHex: hexString)
+    }
+}
+
+public enum UDSNegativeResponse {
+    public static func describe(nrc: UInt8) -> String {
+        switch nrc {
+        case 0x11: return "Servizio non supportato (0x11)"
+        case 0x12: return "Sotto-funzione non supportata (0x12)"
+        case 0x13: return "Lunghezza messaggio errata (0x13)"
+        case 0x22: return "Condizioni non corrette (0x22)"
+        case 0x31: return "Parametro/DID non supportato su questa variante (0x31)"
+        case 0x33: return "Accesso di sicurezza richiesto / SGW attivo (0x33)"
+        case 0x35: return "Chiave di sicurezza non valida (0x35)"
+        case 0x78: return "Risposta in elaborazione (0x78)"
+        case 0x7E: return "Sotto-funzione non supportata nella sessione attiva (0x7E)"
+        case 0x7F: return "Servizio non supportato nella sessione attiva (0x7F)"
+        default: return String(format: "Risposta negativa UDS (NRC 0x%02X)", nrc)
+        }
+    }
+}

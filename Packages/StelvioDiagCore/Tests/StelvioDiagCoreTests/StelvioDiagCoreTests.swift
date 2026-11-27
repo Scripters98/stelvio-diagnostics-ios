@@ -1,0 +1,304 @@
+import XCTest
+@testable import StelvioDiagCore
+
+final class StelvioDiagCoreTests: XCTestCase {
+    func test01_CatalogLoadsAndSeparatesCandidates() throws {
+        let bundle = try CatalogLoader.loadBundledCatalog()
+        XCTAssertGreaterThanOrEqual(bundle.variants.count, 3)
+        XCTAssertGreaterThanOrEqual(bundle.modules.count, 10)
+        XCTAssertGreaterThanOrEqual(bundle.verifiedParameters.count, 25)
+        XCTAssertGreaterThanOrEqual(bundle.candidateOrNonApplicableParameters.count, 2)
+        XCTAssertFalse(bundle.replaySessions.isEmpty)
+
+        // Ogni segnale verificato deve avere provenienza documentata e unità
+        for p in bundle.verifiedParameters {
+            XCTAssertFalse(p.sourceReference.sourceName.isEmpty)
+            XCTAssertFalse(p.unit.isEmpty)
+        }
+        // I segnali di tensione devono dichiarare esplicitamente l'origine
+        let voltageParams = bundle.verifiedParameters.filter { $0.unit == "V" }
+        XCTAssertEqual(voltageParams.count, 3)
+        XCTAssertTrue(voltageParams.allSatisfy { $0.voltageOrigin != nil })
+    }
+
+    func test02_KnownResponsesDecodeAccuratelyIncludingSignedDPFAndInjectors() throws {
+        let bundle = try CatalogLoader.loadBundledCatalog()
+        let byId = Dictionary(uniqueKeysWithValues: bundle.parameters.map { ($0.id, $0) })
+
+        // RPM 0x0D48 = 3400 * 0.25 = 850.0 rpm
+        let rpmOutcome = ParameterDecoder.decode(payload: [0x62, 0x10, 0x00, 0x0D, 0x48], definition: byId["ecm_rpm"]!)
+        guard case .valid(let rpm, _, _) = rpmOutcome else { return XCTFail("RPM decode fallita") }
+        XCTAssertEqual(rpm, 850.0, accuracy: 0.01)
+
+        // Coolant 0x1838 = 6200 * 0.02 - 40 = 84.0 C
+        let ectOutcome = ParameterDecoder.decode(payload: [0x62, 0x10, 0x03, 0x18, 0x38], definition: byId["ecm_coolant_temp"]!)
+        guard case .valid(let ect, _, _) = ectOutcome else { return XCTFail("ECT decode fallita") }
+        XCTAssertEqual(ect, 84.0, accuracy: 0.05)
+
+        // DPF Diff Pressure negativo -3 mbar (0xFFFD Int16) e positivo 24 mbar (0x0018)
+        let dpfNeg = ParameterDecoder.decode(payload: [0x62, 0x18, 0xE2, 0xFF, 0xFD], definition: byId["ecm_dpf_diff_pressure"]!)
+        guard case .valid(let negVal, _, _) = dpfNeg else { return XCTFail("DPF neg fallita") }
+        XCTAssertEqual(negVal, -3.0, accuracy: 0.01)
+
+        // Iniettore C2 negativo -0.35 mm3/str (0xFFDD Int16 = -35 * 0.01 = -0.35)
+        let inj2 = ParameterDecoder.decode(payload: [0x62, 0x38, 0x01, 0xFF, 0xDD], definition: byId["ecm_inj_corr_2"]!)
+        guard case .valid(let injVal, _, _) = inj2 else { return XCTFail("Inj 2 fallita") }
+        XCTAssertEqual(injVal, -0.35, accuracy: 0.005)
+
+        // Sentinella non disponibile 0xFFFF -> .sentinelUnavailable
+        let sentinel = ParameterDecoder.decode(payload: [0x62, 0x10, 0x00, 0xFF, 0xFF], definition: byId["ecm_rpm"]!)
+        if case .sentinelUnavailable = sentinel {
+            // OK
+        } else {
+            XCTFail("Doveva rilevare sentinella 0xFFFF non disponibile")
+        }
+    }
+
+    func test03_ISOTPReassemblerHandlesFragmentedMultiFrameTruncatedAndMultiECU() {
+        // Multi-frame completo UDS 12 byte (DID 18AA) con header 29-bit
+        let rawValidMF = "18DAF110 10 0F 62 18 AA 00 64 00\r18DAF110 21 00 00 00 00 00 00 00\r18DAF110 22 00 00 00 AA AA AA AA>"
+        let parsedMF = ISOTPReassembler.parseRawELMResponse(rawValidMF)
+        XCTAssertEqual(parsedMF.count, 1)
+        XCTAssertFalse(parsedMF[0].isTruncated)
+        XCTAssertEqual(parsedMF[0].payload.count, 15) // 3 byte (62 18 AA) + 12 byte dati
+
+        // Risposta multi-frame troncata (manca il Consecutive Frame 22!)
+        let rawTruncated = "18DAF110 10 0F 62 18 AA 00 64 00\r18DAF110 21 00 00 00 00 00 00 00>"
+        let parsedTrunc = ISOTPReassembler.parseRawELMResponse(rawTruncated)
+        XCTAssertEqual(parsedTrunc.count, 1)
+        XCTAssertTrue(parsedTrunc[0].isTruncated)
+
+        // Risposte accorpate multi-ECU (ECM 18DAF110 + TCM 18DAF118)
+        let rawMultiECU = "18DAF110 41 00 BE 3E B8 13\r18DAF118 41 00 98 18 00 01>"
+        let parsedMulti = ISOTPReassembler.parseRawELMResponse(rawMultiECU)
+        XCTAssertEqual(parsedMulti.count, 2)
+        XCTAssertEqual(parsedMulti[0].canSourceHeader, "18DAF110")
+        XCTAssertEqual(parsedMulti[1].canSourceHeader, "18DAF118")
+    }
+
+    func test04_ReplaySessionEndToEndAndRedactedExport() async throws {
+        let bundle = try CatalogLoader.loadBundledCatalog()
+        let paramsById = Dictionary(uniqueKeysWithValues: bundle.parameters.map { ($0.id, $0) })
+        let dpfTemplate = try XCTUnwrap(bundle.replaySessions.first { $0.id == "replay-dpf-50km-3min" })
+
+        let transport = ReplayTransport(template: dpfTemplate)
+        _ = try await transport.connect(adapterId: "REPLAY-TEST")
+        let driver = ELM327SessionDriver(transport: transport)
+        let elmState = try await driver.initializeELM()
+        XCTAssertTrue(elmState.isUsable)
+
+        let dtcs = try await driver.readDTCs(catalog: bundle.dtcs)
+        XCTAssertEqual(dtcs.first?.code, "P244B")
+
+        let targetParams = bundle.verifiedParameters.filter { dpfTemplate.frames[0].responsesHex[$0.id] != nil }
+        let samples = await driver.pollParameters(targetParams, sessionStart: Date())
+        XCTAssertFalse(samples.isEmpty)
+        XCTAssertTrue(samples.allSatisfy { !$0.freshness.isMissingOrStale })
+
+        var latest: [String: Double] = [:]
+        for s in samples { if let v = s.value { latest[s.parameterId] = v } }
+        let analysis = SymptomDiagnosticEngine.analyze(
+            variantId: dpfTemplate.vehicleProfile.variantId,
+            dtcs: dtcs,
+            latestValues: latest,
+            koeoValues: latest,
+            symptomFocus: "dpf_fast_rise_50km"
+        )
+        XCTAssertEqual(analysis.first?.verdict, .multipleCompatibleHypotheses)
+        XCTAssertTrue(analysis.first?.observations.contains { $0.labelIt.contains("KOEO") } ?? false)
+
+        let session = RecordedSession(
+            titleIt: dpfTemplate.titleIt,
+            isExampleReplay: true,
+            vehicleModel: dpfTemplate.vehicleProfile.modelName,
+            variantId: dpfTemplate.vehicleProfile.variantId,
+            vin: dpfTemplate.vehicleProfile.vin,
+            adapterName: dpfTemplate.adapterIdentity.name,
+            ecuIdentities: [],
+            dtcs: dtcs,
+            markers: dpfTemplate.markers,
+            samples: samples,
+            channelHealthSnapshot: Array(await driver.channelHealth.values),
+            analysisResults: analysis
+        )
+
+        // Verifica persistenza locale su directory temporanea
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("stelvio_test_\(UUID().uuidString)")
+        let store = LocalSessionStore(directoryURL: tmpDir)
+        _ = try await store.save(session)
+        let reloaded = try await store.loadAll()
+        XCTAssertEqual(reloaded.count, 1)
+        try? FileManager.default.removeItem(at: tmpDir)
+
+        // Verifica oscuramento identificativi personali in CSV e Markdown
+        let csv = ReportExporter.exportCSV(session: session, parametersById: paramsById, redactPersonalData: true)
+        XCTAssertFalse(csv.contains("ZARFAHBN0J7000000"))
+        XCTAssertTrue(csv.contains("ZARFAH***********"))
+    }
+
+    func test05_FaultInjection_Truncated_NegativeResponse_And_Disconnection() async throws {
+        let bundle = try CatalogLoader.loadBundledCatalog()
+        let template = try XCTUnwrap(bundle.replaySessions.first)
+        let byId = Dictionary(uniqueKeysWithValues: bundle.parameters.map { ($0.id, $0) })
+
+        let transport = ReplayTransport(template: template, faultRules: [
+            .truncateCommand(prefix: "2218AA", truncatedResponse: "18DAF110 10 0F 62 18 AA 00 64>"),
+            .negativeResponse(prefix: "221302", nrcHex: "31"),
+            .disconnectOnCommand(prefix: "221947")
+        ])
+        _ = try await transport.connect(adapterId: "FAULT-TEST")
+        let driver = ELM327SessionDriver(transport: transport)
+        _ = try await driver.initializeELM()
+
+        let params = [byId["ecm_dpf_soot_grams"]!, byId["cand_ecm_oil_temp_gme"]!, byId["ecm_rail_measured"]!]
+        let samples = await driver.pollParameters(params, sessionStart: Date())
+        XCTAssertEqual(samples.count, 3)
+
+        // 1) Risposta troncata su 2218AA -> missing
+        if case .missing(let reason) = samples[0].freshness {
+            XCTAssertTrue(reason.contains("incompleta") || reason.contains("troncato"))
+        } else {
+            XCTFail("2218AA troncata doveva produrre campione mancante")
+        }
+
+        // 2) Parametro assente NRC 31 su 221302 -> missing con descrizione NRC 0x31
+        if case .missing(let reason) = samples[1].freshness {
+            XCTAssertTrue(reason.contains("0x31"))
+        } else {
+            XCTFail("221302 doveva restituire NRC 0x31")
+        }
+
+        // 3) Disconnessione improvvisa su 221947 -> missing senza crash
+        if case .missing(let reason) = samples[2].freshness {
+            XCTAssertTrue(reason.contains("interrotta") || reason.contains("non connesso"))
+        } else {
+            XCTFail("221947 doveva segnalare disconnessione")
+        }
+    }
+
+    func test06_ProtectedOperationsBlockWhenPrerequisitesMissingAndNeverAutoRetryWrites() async throws {
+        let bundle = try CatalogLoader.loadBundledCatalog()
+        let sgwMgr = SGWManager()
+        let adaptSvc = AdaptationService()
+        let proxiSvc = ProxiAlignmentService()
+
+        // SGW EMEA + North America AutoAuth states
+        let sgwEmea = sgwMgr.evaluate(context: SGWAssessmentContext(modelYear: 2018, marketOrigin: .emeaEurope, countryOfUse: "Italia"))
+        XCTAssertFalse(sgwEmea.allowsProtectedWrites)
+
+        let sgwOffline = sgwMgr.evaluate(context: SGWAssessmentContext(modelYear: 2019, marketOrigin: .northAmerica, countryOfUse: "USA"), simulatedServerFailure: "offline")
+        if case .serviceOffline = sgwOffline {
+            XCTAssertFalse(sgwOffline.allowsProtectedWrites)
+        } else {
+            XCTFail("Doveva restituire serviceOffline")
+        }
+
+        // Blocco adattamento per motore acceso + tensione bassa + SGW + ODX mancante
+        let dpfOffsetAdapt = try XCTUnwrap(AdaptationService.catalog.first { $0.id == "dpf_diff_pressure_offset" })
+        let blockers = await adaptSvc.checkEligibility(
+            adaptation: dpfOffsetAdapt,
+            rpm: 850,
+            voltageV: 11.7,
+            sgwState: sgwEmea,
+            operatorConfirmed: false,
+            isConnected: true
+        )
+        XCTAssertGreaterThanOrEqual(blockers.count, 5)
+
+        // Verifica assenza retry automatico su scrittura interrotta (usando una definizione ipotetica abilitata)
+        let unlockedDef = AdaptationDefinition(
+            id: "test_write",
+            titleIt: "Test scrittura",
+            ecu: "ECM",
+            oemJustificationIt: "Test",
+            prerequisitesIt: [],
+            finalVerificationIt: "OK",
+            recoveryProcedureIt: "Spegnere quadro 60s e rileggere stato",
+            requiresEngineOff: true,
+            minVoltageV: 12.2,
+            hasVerifiedPublicODXCommand: true,
+            requiredMissingArtifactIt: nil
+        )
+        final class CounterBox: @unchecked Sendable { var calls = 0 }
+        let box = CounterBox()
+        let outcome = await adaptSvc.executeAuthorizedProcedure(
+            adaptation: unlockedDef,
+            initialSnapshot: ["2218E2": "000C"],
+            rpm: 0,
+            voltageV: 12.6,
+            sgwState: .notRequiredOrPreSGW,
+            operatorConfirmed: true,
+            isConnected: true
+        ) {
+            box.calls += 1
+            throw TransportError.disconnectedDuringTransfer("Caduta BLE durante scrittura")
+        }
+        XCTAssertEqual(box.calls, 1, "Le scritture NON devono mai essere ritentate automaticamente!")
+        if case .interruptedUncertainOutcome(let snap, _, let rec) = outcome {
+            XCTAssertEqual(snap["2218E2"], "000C")
+            XCTAssertTrue(rec.contains("60s"))
+        } else {
+            XCTFail("Doveva produrre interruptedUncertainOutcome")
+        }
+
+        // Verifica PROXI bloccato su KONNWEI senza A5/A6
+        let bcmOnly = [ECUCommunicationState(moduleId: "bcm", shortName: "BCM", nameIt: "Body Computer", canBus: "C1-CAN", requestHeader: "18DA40F1", responseHeader: "18DAF140", requiredAdapterCable: "Diretto", status: .reachable)]
+        let proxiReport = proxiSvc.preflightCheck(modules: bundle.modules, ecuStates: bcmOnly, sgwState: sgwEmea, voltageV: 12.6, rpm: 0)
+        XCTAssertFalse(proxiReport.adapterCanCompleteFullProxi)
+        XCTAssertFalse(proxiReport.blockingReasonsIt.isEmpty)
+    }
+
+    func test07_InconclusiveCaseExplicitlyDetectedWhenOBDDataCannotIsolateFault() throws {
+        let bundle = try CatalogLoader.loadBundledCatalog()
+        let coldSession = try XCTUnwrap(bundle.replaySessions.first { $0.id == "replay-inconclusive-cold-vibration" })
+        let byId = Dictionary(uniqueKeysWithValues: bundle.parameters.map { ($0.id, $0) })
+
+        var decodedValues: [String: Double] = [:]
+        for (pid, hex) in coldSession.frames[0].responsesHex {
+            if let def = byId[pid] {
+                let bytes = ISOTPReassembler.parseHexBytes(hex)
+                if case .valid(let v, _, _) = ParameterDecoder.decode(payload: bytes, definition: def) {
+                    decodedValues[pid] = v
+                }
+            }
+        }
+
+        let analyses = SymptomDiagnosticEngine.analyze(
+            variantId: coldSession.vehicleProfile.variantId,
+            dtcs: [],
+            latestValues: decodedValues,
+            symptomFocus: coldSession.scenarioTag
+        )
+        XCTAssertEqual(analyses.count, 1)
+        XCTAssertEqual(analyses[0].verdict, .insufficientData)
+        XCTAssertNotNil(analyses[0].nonConclusiveReasonIt)
+    }
+
+    func test08_P0299UnderboostAlignsRequestedAndMeasuredBoostOnSameAbsoluteBasis() throws {
+        let bundle = try CatalogLoader.loadBundledCatalog()
+        let boostSession = try XCTUnwrap(bundle.replaySessions.first { $0.id == "replay-p0299-boost-leak" })
+        let byId = Dictionary(uniqueKeysWithValues: bundle.parameters.map { ($0.id, $0) })
+
+        var decodedValues: [String: Double] = [:]
+        for (pid, hex) in boostSession.frames[1].responsesHex {
+            if let def = byId[pid] {
+                let bytes = ISOTPReassembler.parseHexBytes(hex)
+                if case .valid(let v, _, _) = ParameterDecoder.decode(payload: bytes, definition: def) {
+                    decodedValues[pid] = v
+                }
+            }
+        }
+
+        let analyses = SymptomDiagnosticEngine.analyze(
+            variantId: boostSession.vehicleProfile.variantId,
+            dtcs: [DTCRecord(code: "P0299", titleIt: "Underboost", descriptionIt: "", ecu: "ECM", serviceOrigin: "UDS", statusByteHex: "2F", flags: DTCStatusFlags(statusByte: 0x2F), severity: "alta")],
+            latestValues: decodedValues,
+            symptomFocus: "p0299_underboost"
+        )
+        XCTAssertEqual(analyses.first?.verdict, .multipleCompatibleHypotheses)
+        let boostObs = try XCTUnwrap(analyses.first?.observations.first)
+        XCTAssertTrue(boostObs.measuredValue.contains("mbar abs"))
+        XCTAssertTrue(boostObs.measuredValue.contains("bar rel"))
+        XCTAssertTrue(analyses.first?.hypotheses.first?.discriminatingNextCheckIt.contains("NON sostituire il turbocompressore") ?? false)
+    }
+}

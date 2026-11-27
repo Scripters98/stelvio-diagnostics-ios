@@ -1,0 +1,418 @@
+import Foundation
+import SwiftUI
+import StelvioDiagCore
+
+@MainActor
+final class AppViewModel: ObservableObject {
+    @Published var stack = DiagnosticStackSnapshot()
+    @Published var discoveredAdapters: [DiscoveredAdapter] = []
+    @Published var gattReport: GATTVerificationReport?
+
+    @Published var catalog: DiagnosticCatalogBundle?
+    @Published var catalogLoadError: String?
+
+    @Published var selectedParameterIds: Set<String> = [
+        "ecm_rpm",
+        "ecm_coolant_temp",
+        "ecm_voltage_internal",
+        "ecm_boost_target",
+        "ecm_boost_measured",
+        "ecm_baro_pressure",
+        "ecm_rail_target",
+        "ecm_rail_measured",
+        "ecm_dpf_diff_pressure",
+        "ecm_dpf_clogging_pct",
+        "ecm_dpf_soot_grams",
+        "ecm_egr_target",
+        "ecm_egr_measured"
+    ]
+    @Published var showCandidateVariables: Bool = false
+
+    @Published var supportedStandardPIDs: Set<String> = []
+    @Published var dtcs: [DTCRecord] = []
+    @Published var latestSamples: [String: SamplePoint] = [:]
+    @Published var sampleHistory: [SamplePoint] = []
+    @Published var channelHealth: [String: ChannelHealth] = [:]
+
+    @Published var isPolling: Bool = false
+    @Published var isRecording: Bool = false
+    @Published var sessionMarkers: [ReplayMarker] = []
+    @Published var savedSessions: [RecordedSession] = []
+    @Published var activeSymptomAnalyses: [SymptomAnalysisResult] = []
+    @Published var selectedSymptomFocus: String = "dpf_fast_rise_50km"
+
+    // Profilo vettura locale (VIN tenuto solo in memoria/sandbox locale)
+    @Published var vehicleModelYear: Int = 2018
+    @Published var marketOrigin: MarketRegion = .emeaEurope
+    @Published var countryOfUse: String = "Italia"
+    @Published var localVIN: String = "ZARFAHBN0J7000000"
+    @Published var selectedVariantId: String = "stelvio-949-22jtdm-210-e6b-g142"
+    @Published var sgwBypassNote: Bool = false
+    @Published var hasAutoAuthPartnerSDK: Bool = false
+    @Published var operatorConfirmedProtectedWrite: Bool = false
+
+    @Published var sgwState: SGWUnlockState = .lockedReadOnlyPermitted(reasonIt: "Verifica in attesa")
+    @Published var proxiPreflight: ProxiPreflightReport?
+    @Published var lastProtectedOperationOutcomeIt: String?
+    @Published var ecuFileInspection: ECUFileInspectionReport?
+
+    // Stato replay & esportazione
+    @Published var redactExports: Bool = true
+    @Published var replayProgressIndex: Int = 0
+    @Published var activeReplayTemplate: ReplaySessionTemplate?
+    @Published var clockTick: Date = Date()
+
+    private let bleTransport = CoreBluetoothELMTransport()
+    private var activeTransport: DiagnosticTransportProtocol?
+    private var driver: ELM327SessionDriver?
+    private let sessionStore = LocalSessionStore()
+    private let sgwManager = SGWManager()
+    private let adaptationService = AdaptationService()
+    private let proxiService = ProxiAlignmentService()
+
+    private var pollingTask: Task<Void, Never>?
+    private var sessionStartDate: Date = Date()
+    private var streamTasks: [Task<Void, Never>] = []
+
+    init() {
+        loadCatalogAndSessions()
+        observeBLEStreams(from: bleTransport)
+        evaluateGovernance()
+    }
+
+    private func loadCatalogAndSessions() {
+        do {
+            let bundle = try CatalogLoader.loadBundledCatalog()
+            self.catalog = bundle
+            self.stack.ecuStates = bundle.modules.map {
+                ECUCommunicationState(
+                    moduleId: $0.id,
+                    shortName: $0.shortName,
+                    nameIt: $0.nameIt,
+                    canBus: $0.canBus,
+                    requestHeader: $0.requestHeader,
+                    responseHeader: $0.responseHeader,
+                    requiredAdapterCable: $0.requiredAdapterCable
+                )
+            }
+        } catch {
+            self.catalogLoadError = error.localizedDescription
+        }
+        Task {
+            if let list = try? await sessionStore.loadAll() {
+                self.savedSessions = list
+            }
+        }
+    }
+
+    private func observeBLEStreams(from transport: DiagnosticTransportProtocol) {
+        streamTasks.forEach { $0.cancel() }
+        streamTasks.removeAll()
+
+        streamTasks.append(Task { [weak self] in
+            for await state in transport.phoneBluetoothStream {
+                self?.stack.phoneBluetooth = state
+            }
+        })
+        streamTasks.append(Task { [weak self] in
+            for await state in transport.bleStateStream {
+                self?.stack.bleConnection = state
+                if case .connected(let report) = state {
+                    self?.gattReport = report
+                }
+            }
+        })
+        streamTasks.append(Task { [weak self] in
+            for await devices in transport.discoveredAdaptersStream {
+                self?.discoveredAdapters = devices
+            }
+        })
+    }
+
+    // MARK: - Connessione BLE Reale
+    func startBLEScan() {
+        stack.isReplayMode = false
+        stack.replayBannerIt = nil
+        activeReplayTemplate = nil
+        activeTransport = bleTransport
+        observeBLEStreams(from: bleTransport)
+        Task {
+            do {
+                try await bleTransport.startScanning()
+            } catch {
+                stack.bleConnection = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func connectRealAdapter(_ adapter: DiscoveredAdapter) {
+        stack.isReplayMode = false
+        stack.replayBannerIt = nil
+        activeTransport = bleTransport
+        Task {
+            do {
+                let report = try await bleTransport.connect(adapterId: adapter.id)
+                self.gattReport = report
+                let drv = ELM327SessionDriver(transport: bleTransport)
+                self.driver = drv
+                let elm = try await drv.initializeELM()
+                self.stack.elmInterpreter = elm
+                self.supportedStandardPIDs = (try? await drv.querySupportedOBDPIDs()) ?? []
+                if let modules = catalog?.modules {
+                    self.stack.ecuStates = await drv.probeModules(modules)
+                }
+                if let dtcCat = catalog?.dtcs {
+                    self.dtcs = (try? await drv.readDTCs(catalog: dtcCat)) ?? []
+                }
+                evaluateGovernance()
+                runSymptomAnalysis()
+            } catch {
+                stack.elmInterpreter = .error(error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: - Modalità Esempio / Replay
+    func activateReplaySession(_ template: ReplaySessionTemplate) {
+        stopPolling()
+        let replay = ReplayTransport(template: template)
+        activeTransport = replay
+        observeBLEStreams(from: replay)
+        activeReplayTemplate = template
+        replayProgressIndex = 0
+        stack.isReplayMode = true
+        stack.replayBannerIt = "MODALITÀ ESEMPIO (REPLAY OFFLINE): \(template.titleIt)"
+        vehicleModelYear = template.vehicleProfile.modelYear
+        localVIN = template.vehicleProfile.vin
+        selectedVariantId = template.vehicleProfile.variantId
+        selectedSymptomFocus = template.scenarioTag
+
+        Task {
+            do {
+                _ = try await replay.startScanning()
+                let report = try await replay.connect(adapterId: "REPLAY-\(template.id)")
+                self.gattReport = report
+                let drv = ELM327SessionDriver(transport: replay)
+                self.driver = drv
+                self.stack.elmInterpreter = try await drv.initializeELM()
+                self.supportedStandardPIDs = (try? await drv.querySupportedOBDPIDs()) ?? []
+                if let modules = catalog?.modules {
+                    self.stack.ecuStates = await drv.probeModules(modules)
+                }
+                if let dtcCat = catalog?.dtcs {
+                    self.dtcs = try await drv.readDTCs(catalog: dtcCat)
+                }
+                self.sessionMarkers = template.markers
+                self.sampleHistory.removeAll()
+                self.latestSamples.removeAll()
+                self.sessionStartDate = Date()
+
+                await stepReplayAllFrames(replay: replay, driver: drv, template: template)
+                evaluateGovernance()
+                runSymptomAnalysis()
+            } catch {
+                stack.elmInterpreter = .error(error.localizedDescription)
+            }
+        }
+    }
+
+    private func stepReplayAllFrames(replay: ReplayTransport, driver: ELM327SessionDriver, template: ReplaySessionTemplate) async {
+        guard let catalog else { return }
+        let paramsToRead = catalog.verifiedParameters.filter { selectedParameterIds.contains($0.id) || template.frames.contains(where: { $0.responsesHex[$0.id] != nil }) }
+        for idx in 0..<template.frames.count {
+            replayProgressIndex = idx
+            await replay.setFrameIndex(idx)
+            let samples = await driver.pollParameters(paramsToRead, sessionStart: sessionStartDate, totalChannelCount: paramsToRead.count)
+            for s in samples {
+                latestSamples[s.parameterId] = s
+                sampleHistory.append(s)
+            }
+        }
+        self.channelHealth = await driver.channelHealth
+    }
+
+    func disconnect() {
+        stopPolling()
+        Task {
+            await activeTransport?.disconnect()
+            stack.bleConnection = .disconnected
+            stack.elmInterpreter = .uninitialized
+            stack.isReplayMode = false
+            stack.replayBannerIt = nil
+        }
+    }
+
+    // MARK: - Polling Tempo Reale & Registrazione
+    func togglePolling() {
+        if isPolling {
+            stopPolling()
+        } else {
+            startPolling()
+        }
+    }
+
+    func startPolling() {
+        guard let driver, let catalog else { return }
+        isPolling = true
+        sessionStartDate = Date()
+        let selected = catalog.parameters.filter { selectedParameterIds.contains($0.id) }
+        pollingTask = Task {
+            while !Task.isCancelled && isPolling {
+                let batch = await driver.pollParameters(selected, sessionStart: sessionStartDate, totalChannelCount: selected.count)
+                for s in batch {
+                    latestSamples[s.parameterId] = s
+                    if isRecording {
+                        sampleHistory.append(s)
+                    }
+                }
+                channelHealth = await driver.channelHealth
+                clockTick = Date()
+                runSymptomAnalysis()
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+    }
+
+    func stopPolling() {
+        isPolling = false
+        pollingTask?.cancel()
+        pollingTask = nil
+    }
+
+    func toggleRecording() {
+        isRecording.toggle()
+        if isRecording {
+            sessionStartDate = Date()
+            if !isPolling && !stack.isReplayMode {
+                startPolling()
+            }
+        }
+    }
+
+    func addMarker(label: String) {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let offset = Date().timeIntervalSince(sessionStartDate)
+        sessionMarkers.append(ReplayMarker(timestampOffsetSec: max(0, offset), label: trimmed))
+    }
+
+    func saveCurrentSession() {
+        let ecmIdentity = stack.ecuStates.compactMap(\.identity)
+        let title = stack.isReplayMode
+            ? (activeReplayTemplate?.titleIt ?? "Sessione Replay Esempio")
+            : "Sessione Stelvio (\(Date().formatted(date: .abbreviated, time: .shortened)))"
+        let session = RecordedSession(
+            titleIt: title,
+            isExampleReplay: stack.isReplayMode,
+            vehicleModel: "Alfa Romeo Stelvio 2.2 JTDm (949)",
+            variantId: selectedVariantId,
+            vin: localVIN,
+            adapterName: gattReport?.peripheralName ?? "KONNWEI BLE 5.0",
+            ecuIdentities: ecmIdentity,
+            dtcs: dtcs,
+            markers: sessionMarkers,
+            samples: sampleHistory,
+            channelHealthSnapshot: Array(channelHealth.values),
+            analysisResults: activeSymptomAnalyses
+        )
+        Task {
+            _ = try? await sessionStore.save(session)
+            savedSessions = (try? await sessionStore.loadAll()) ?? []
+        }
+    }
+
+    func runSymptomAnalysis() {
+        var latestMap: [String: Double] = [:]
+        for (id, sample) in latestSamples {
+            if let val = sample.value {
+                latestMap[id] = val
+            }
+        }
+        var koeoMap: [String: Double] = [:]
+        for sample in sampleHistory where sample.elapsedSec <= 0.5 {
+            if let val = sample.value, koeoMap[sample.parameterId] == nil {
+                koeoMap[sample.parameterId] = val
+            }
+        }
+        activeSymptomAnalyses = SymptomDiagnosticEngine.analyze(
+            variantId: selectedVariantId,
+            dtcs: dtcs,
+            latestValues: latestMap,
+            koeoValues: koeoMap,
+            symptomFocus: selectedSymptomFocus
+        )
+    }
+
+    func evaluateGovernance(simulatedAutoAuthFailure: String? = nil) {
+        let ctx = SGWAssessmentContext(
+            modelYear: vehicleModelYear,
+            marketOrigin: marketOrigin,
+            countryOfUse: countryOfUse,
+            sgwBypassInstalled: sgwBypassNote,
+            hasOfficialPartnerSDK: hasAutoAuthPartnerSDK,
+            hasOperatorRegistration: false
+        )
+        sgwState = sgwManager.evaluate(context: ctx, simulatedServerFailure: simulatedAutoAuthFailure)
+        if let modules = catalog?.modules {
+            let v = latestSamples["ecm_voltage_internal"]?.value ?? gattReport.flatMap { _ in stack.elmInterpreter.isUsable ? 12.6 : nil }
+            let rpm = latestSamples["ecm_rpm"]?.value
+            proxiPreflight = proxiService.preflightCheck(
+                modules: modules,
+                ecuStates: stack.ecuStates,
+                sgwState: sgwState,
+                voltageV: v,
+                rpm: rpm
+            )
+        }
+    }
+
+    func triggerProtectedAdaptation(_ adaptation: AdaptationDefinition) {
+        Task {
+            let v = latestSamples["ecm_voltage_internal"]?.value
+            let rpm = latestSamples["ecm_rpm"]?.value
+            let outcome = await adaptationService.executeAuthorizedProcedure(
+                adaptation: adaptation,
+                initialSnapshot: [:],
+                rpm: rpm,
+                voltageV: v,
+                sgwState: sgwState,
+                operatorConfirmed: operatorConfirmedProtectedWrite,
+                isConnected: stack.bleConnection.isConnected
+            ) {
+                return "Verifica OK"
+            }
+            switch outcome {
+            case .blocked(let reasons):
+                lastProtectedOperationOutcomeIt = "BLOCCATO: " + reasons.joined(separator: " | ")
+            case .completedVerified(_, let check):
+                lastProtectedOperationOutcomeIt = "COMPLETATO: \(check)"
+            case .interruptedUncertainOutcome(_, let fail, let recovery):
+                lastProtectedOperationOutcomeIt = "INTERROTTO (ESITO INCERTO): \(fail). Recupero: \(recovery)"
+            }
+        }
+    }
+
+    func inspectLocalECUFile(_ url: URL) {
+        guard let variants = catalog?.variants else { return }
+        do {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            ecuFileInspection = try ECUFileInspector.inspect(fileURL: url, catalogVariants: variants)
+        } catch {
+            lastProtectedOperationOutcomeIt = "Errore ispezione file ECU: \(error.localizedDescription)"
+        }
+    }
+
+    func exportURLs(for session: RecordedSession) -> [URL] {
+        guard let params = catalog?.parameters else { return [] }
+        let byId = Dictionary(uniqueKeysWithValues: params.map { ($0.id, $0) })
+        let csv = ReportExporter.exportCSV(session: session, parametersById: byId, redactPersonalData: redactExports)
+        let md = ReportExporter.exportMarkdownReport(session: session, parametersById: byId, redactPersonalData: redactExports)
+        let tmp = FileManager.default.temporaryDirectory
+        let csvURL = tmp.appendingPathComponent("stelvio_campioni_\(session.id.prefix(8)).csv")
+        let mdURL = tmp.appendingPathComponent("stelvio_report_\(session.id.prefix(8)).md")
+        try? csv.write(to: csvURL, atomically: true, encoding: .utf8)
+        try? md.write(to: mdURL, atomically: true, encoding: .utf8)
+        return [mdURL, csvURL]
+    }
+}

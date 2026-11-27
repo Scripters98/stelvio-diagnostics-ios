@@ -1,0 +1,177 @@
+{
+  "catalogVersion": "1.0.0",
+  "targetEcu": "Bosch EDC17C69 - Alfa Romeo Stelvio 2.2 JTDm (949)",
+  "source": "Tabella DFC EDC17C69 10SW021276/10SW043727 + ISO 15031-6 / SAE J2012",
+  "dtcs": [
+    {
+      "code": "P0299",
+      "titleIt": "Pressione sovralimentazione turbo inferiore al valore obiettivo",
+      "ecu": "ECM",
+      "severity": "alta",
+      "descriptionIt": "La centralina ha rilevato uno scostamento negativo prolungato tra pressione turbo richiesta (obiettiva) e pressione misurata dal sensore MAP.",
+      "probableCausesIt": [
+        "Manicotto intercooler fessurato o fascetta/O-ring lento dopo smontaggio",
+        "Geometria variabile VGT indurita o attuatore pneumatico/depressione non a target",
+        "Contropressione allo scarico eccessiva per DPF intasato",
+        "Sensore pressione sovralimentazione MAP imbrattato o starato"
+      ],
+      "requiredChecksIt": [
+        "Confrontare Boost Obiettivo (221959) vs Misurato (22195A) allineati su base assoluta (mbar) a pieno carico e >2000 giri",
+        "Verificare comando vs posizione VGT (22189F vs 2218A0) e portata aria misurata vs richiesta (22193C vs 22193D)",
+        "Prova tenuta fumo/pressione su circuito aria sovralimentazione prima di sostituire la turbina"
+      ]
+    },
+    {
+      "code": "P0520",
+      "titleIt": "Circuito sensore/pressostato pressione olio motore - anomalia o implausibilità",
+      "ecu": "ECM",
+      "severity": "critica",
+      "descriptionIt": "Segnale pressione olio non coerente con regime motore o stato pompa a portata variabile.",
+      "probableCausesIt": [
+        "Aspirazione aria dal gommino O-ring del pescante olio (difetto noto su 2.2 JTDm privo di boccola)",
+        "Sensore/interruttore pressione olio guasto o cablaggio difettoso",
+        "Elettrovalvola regolatrice pompa olio bloccata sullo stadio di bassa pressione"
+      ],
+      "requiredChecksIt": [
+        "Misura fisica indipendente con manometro meccanico avvitato al posto del bulbo olio a freddo e a caldo",
+        "Controllo stato pressione olio (22194D), stadio solenoide (22194F) e tempo marcia bassa pressione (223969)"
+      ]
+    },
+    {
+      "code": "P06DA",
+      "titleIt": "Circuito comando elettrovalvola pompa olio a portata variabile - circuito aperto",
+      "ecu": "ECM",
+      "severity": "alta",
+      "descriptionIt": "La centralina rileva interruzione elettrica o scollegamento dell'attuatore a due stadi della pompa olio motore.",
+      "probableCausesIt": [
+        "Connettore solenoide pompa olio scollegato o danneggiato",
+        "Avvolgimento elettrovalvola interrotto"
+      ],
+      "requiredChecksIt": [
+        "Verifica continuità cablaggio e resistenza solenoide con multimetro",
+        "Controllo pressione meccanica con manometro"
+      ]
+    },
+    {
+      "code": "P14D1",
+      "titleIt": "Sensore pressione differenziale DPF - deriva o plausibilità a quadro acceso",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "Lo scostamento a motore spento o la dinamica del segnale ΔP escono dalla finestra attesa.",
+      "probableCausesIt": [
+        "Tubicino in gomma o metallo del sensore ΔP crepato, ostruito o pizzicato",
+        "Condensa all'interno del sensore pressione differenziale",
+        "Mancato apprendimento offset sensore ΔP dopo smontaggio o sostituzione"
+      ],
+      "requiredChecksIt": [
+        "Leggere ΔP (2218E2) a quadro acceso e motore spento (atteso ~0 ± 2 mbar)",
+        "Verificare assenza di acqua nei tubi e integrità raccordi fino al DPF"
+      ]
+    },
+    {
+      "code": "P2002",
+      "titleIt": "Efficienza filtro antiparticolato (DPF) sotto la soglia minima",
+      "ecu": "ECM",
+      "severity": "alta",
+      "descriptionIt": "La caduta di pressione o il modello di efficienza filtrazione indica filtro danneggiato, forato o privo di contropressione coerente.",
+      "probableCausesIt": [
+        "Monolito ceramico DPF fessurato/fuso o svuotato",
+        "Tubicini ΔP scollegati o sensore differenziale guasto"
+      ],
+      "requiredChecksIt": [
+        "Verificare ΔP (2218E2) al minimo e a 2500 giri da fermo",
+        "Controllo visivo fumosità allo scarico e integrità tubi ΔP"
+      ]
+    },
+    {
+      "code": "P244A",
+      "titleIt": "Pressione differenziale filtro antiparticolato troppo bassa",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "ΔP letto inferiore al limite minimo atteso per portata gas misurata.",
+      "probableCausesIt": [
+        "Tubo sensore ΔP staccato o fessurato",
+        "Sensore pressione differenziale guasto"
+      ],
+      "requiredChecksIt": [
+        "Verifica fisica tubi monte/valle DPF e lettura 2218E2 con accelerazione da fermo"
+      ]
+    },
+    {
+      "code": "P244B",
+      "titleIt": "Pressione differenziale filtro antiparticolato troppo alta",
+      "ecu": "ECM",
+      "severity": "alta",
+      "descriptionIt": "ΔP letto supera la soglia critica nonostante la massa stimata.",
+      "probableCausesIt": [
+        "DPF saturo di fuliggine o di cenere incombustibile (spesso dopo reset 'Sostituzione DPF' eseguito su filtro usato)",
+        "Tubo valle sensore ΔP ostruito o piegato"
+      ],
+      "requiredChecksIt": [
+        "Verificare 223806 (km da sostituzione DPF) vs percorrenza reale, ΔP a KOEO e a caldo, e grammi stimati 2218AA"
+      ]
+    },
+    {
+      "code": "P2463",
+      "titleIt": "Accumulo fuliggine DPF eccessivo",
+      "ecu": "ECM",
+      "severity": "critica",
+      "descriptionIt": "Superata la soglia di carico massimo; rigenerazione automatica su strada potenzialmente bloccata.",
+      "probableCausesIt": [
+        "Numerose rigenerazioni urbane interrotte o inibite (es. termostato bloccato aperto)",
+        "Eccessiva fumosità motore da EGR aperta o manicotto turbo lesionato",
+        "Contropressione falsa da ceneri dopo reset improprio"
+      ],
+      "requiredChecksIt": [
+        "Verificare livello olio motore sull'astina prima di forzare qualsiasi rigenerazione",
+        "Controllare 2218E4, 2218AA, 2218E2, 221003 (temperatura acqua)"
+      ]
+    },
+    {
+      "code": "U05AA",
+      "titleIt": "Dati non validi / anomalia nodo LIN pompa refrigerante ausiliaria (circuito BT turbina/intercooler)",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "La pompa elettrica ausiliaria sul circuito di raffreddamento a bassa temperatura segnala funzionamento a vuoto, bolla d'aria o errore bus LIN.",
+      "probableCausesIt": [
+        "Sacca d'aria nel circuito refrigerante ausiliario dopo svuotamento e riempimento circuito",
+        "Connettore o alimentazione pompa elettrica ausiliaria",
+        "Pompa ausiliaria grippata"
+      ],
+      "requiredChecksIt": [
+        "Eseguire procedura di spurgo aria circuito secondario BT tramite attivazione pompa all'80% (con ricorso a diagnosi abilitata post-SGW)",
+        "Controllare fusibile, alimentazione 12V e segnale LIN con multimetro/oscilloscopio"
+      ]
+    },
+    {
+      "code": "P0401",
+      "titleIt": "Flusso ricircolo gas di scarico (EGR) insufficiente",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "La massa aria misurata dal debimetro resta più alta dell'obiettivo quando la valvola EGR è comandata aperta.",
+      "probableCausesIt": [
+        "Condotti EGR o scambiatore ostruiti da depositi carboniosi",
+        "Valvola EGR bloccata chiusa"
+      ],
+      "requiredChecksIt": [
+        "Confrontare Aria richiesta (22193D) vs misurata (22193C) ed EGR richiesta (22189B) vs misurata (22189C)"
+      ]
+    },
+    {
+      "code": "P0087",
+      "titleIt": "Pressione rail carburante inferiore al valore richiesto",
+      "ecu": "ECM",
+      "severity": "critica",
+      "descriptionIt": "Pressione alta pressione gasolio insufficiente rispetto al target ECU.",
+      "probableCausesIt": [
+        "Filtro gasolio intasato o bassa pressione pompa serbatoio",
+        "Rifiuto eccessivo di uno o più iniettori",
+        "Regolatore portata/pressione rail difettoso"
+      ],
+      "requiredChecksIt": [
+        "Confrontare Rail richiesto (221946) vs misurato (221947) e correzioni iniettori (223800..223803)",
+        "Misura fisica di bassa pressione mandata e test rifiuto iniettori con burette"
+      ]
+    }
+  ]
+}

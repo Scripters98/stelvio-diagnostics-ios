@@ -1,2 +1,63 @@
-# stelvio-diagnostics-ios
-stelvio-diagnostics-ios
+# Stelvio Diagnostica (iOS Nativo — Bosch EDC17C69 & KONNWEI BLE 5.0)
+
+Applicazione iOS nativa in lingua italiana sviluppata in Swift 6 / SwiftUI / Core Bluetooth per la diagnosi dell'**Alfa Romeo Stelvio (949) 2.2 JTDm** con centralina motore **Bosch EDC17C69** tramite adattatore **KONNWEI ELM327 BLE 5.0**, compilabile e firmabile interamente su **GitHub Actions** senza installare Xcode sul Mac locale.
+
+---
+
+## 1. Primo Risultato Usabile Subito (da Checkout Pulito)
+
+1. Apri l'app su iPhone (o verifica la logica core su CLI/CI).
+2. Nella scheda **Connessione**:
+   - **Modalità Reale**: premi *Cerca adattatori BLE*, seleziona il tuo **KONNWEI**, verifica automaticamente il profilo GATT (`FFF0 / FFF1 / FFF2` o fallback `18F0`), l'interprete ELM327 (`ATZ`, `ATSP7`, `ATRV`) e le centraline raggiunte (`ECM 18DA10F1`, `TCM 18DA18F1`, `BCM 18DA40F1`, `IPC`, `AWD`, `RFHUB`).
+   - **Modalità Esempio (Replay Offline)**: scegli una delle **3 sessioni dimostrative** chiaramente contrassegnate dal banner arancione *MODALITÀ ESEMPIO (REPLAY OFFLINE)* per provare immediatamente identificazione ECU, lettura DTC (`P244B`, `P0299`, caso *Non Conclusivo*), grafici sincronizzati, diagnosi guidata ed esportazione di report Markdown + CSV oscurato.
+
+---
+
+## 2. Architettura del Repository
+
+- `Packages/StelvioDiagCore/`: Package Swift 6 multipiattaforma (`iOS 17+`, `macOS 14+`) con tutta la logica diagnostica, riassemblatore ISO-TP (`ISO 15765-4`), driver `CoreBluetooth`, trasporto deterministico `ReplayTransport` con fault-injection, motore sintomi `SymptomDiagnosticEngine`, governance separata (`SGWManager`, `AdaptationService`, `ProxiAlignmentService`), ispettore file ECU locali (`ECUFileInspector`) ed esportatore CSV/Markdown con oscuramento VIN.
+- `App/`: App iOS SwiftUI (`SwiftUI` + `Charts`, interfaccia in italiano a 6 schede) + `App/Info.plist`.
+- `AppTests/`: Test unitari iOS su `AppViewModel`.
+- `project.yml`: Configurazione **XcodeGen** per generare `StelvioDiag.xcodeproj` in CI.
+- `.github/workflows/ci-simulator.yml`: Compilazione e test automatici su `macos-15` (iOS Simulator) a ogni PR/push, **senza credenziali o certificati**.
+- `.github/workflows/sign-and-export.yml`: Workflow manuale (`workflow_dispatch`) per archiviazione, firma con portachiavi temporaneo ed esportazione `.ipa` (`ad-hoc`, `development`, `app-store` / TestFlight).
+
+---
+
+## 3. Configurazione Firma Apple su GitHub Actions (Senza Xcode Locale)
+
+Riferimento ufficiale: [Installing an Apple certificate on macOS runners for Xcode development](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications).
+
+### GitHub Repository Secrets Richiesti
+| Secret | Descrizione | Comando di codifica (su macOS) |
+|---|---|---|
+| `BUILD_CERTIFICATE_BASE64` | Certificato Apple Distribution/Development con chiave privata `.p12` | `base64 -i cert.p12 \| pbcopy` |
+| `P12_PASSWORD` | Password del file `.p12` | Testo in chiaro nel Secret |
+| `BUILD_PROVISION_PROFILE_BASE64` | Profilo `.mobileprovision` (Ad Hoc con UDID iPhone o App Store) | `base64 -i profilo.mobileprovision \| pbcopy` |
+| `KEYCHAIN_PASSWORD` | Password casuale per il portachiavi temporaneo del runner | Stringa casuale |
+| `APPLE_TEAM_ID` | ID del Team Apple Developer (10 caratteri) | Opzionale se già nel `.mobileprovision` |
+| `APP_BUNDLE_ID` | Bundle Identifier corrispondente all'App ID del profilo | Opzionale se già nel `.mobileprovision` |
+| `APP_STORE_CONNECT_API_KEY_ID` | *(Solo TestFlight)* Key ID API App Store Connect | Opzionale |
+| `APP_STORE_CONNECT_ISSUER_ID` | *(Solo TestFlight)* Issuer ID App Store Connect | Opzionale |
+| `APP_STORE_CONNECT_API_KEY_BASE64` | *(Solo TestFlight)* File `.p8` in Base64 | `base64 -i AuthKey.p8 \| pbcopy` |
+
+---
+
+## 4. Istruzioni di Installazione su iPhone
+
+### Canale A — Ad Hoc (iPhone registrato con UDID nel `.mobileprovision`)
+1. Esegui il workflow manuale **Sign & Export iOS Build (Manuale)** selezionando `distribution_channel = ad-hoc`.
+2. Scarica l'artefatto `StelvioDiag-ad-hoc-ipa.zip` dalla pagina dell'esecuzione GitHub Actions ed estrai il file `.ipa`.
+3. Installa sull'iPhone via cavo USB dal Mac (senza Xcode):
+   - Con **Apple Configurator** (da Mac App Store): trascina il file `.ipa` sull'iPhone collegato e autorizzato; oppure
+   - Con **Finder / CLI Apple** (`xcrun devicectl device install app --device <UDID> StelvioDiag.ipa`).
+
+### Canale B — TestFlight (`app-store`)
+1. Configura i 3 secret aggiuntivi di App Store Connect (`APP_STORE_CONNECT_API_KEY_*`).
+2. Avvia **Sign & Export iOS Build (Manuale)** con `distribution_channel = app-store`.
+3. Il workflow carica automaticamente l'`.ipa` su TestFlight; apri l'app **TestFlight** sull'iPhone e installa la build.
+
+---
+
+## 5. Sicurezza Repository
+Nessun file binario ECU (`.bin`, `.xdf`, `.a2l`, `.odx`, `.pdx`), certificato (`.p12`, `.mobileprovision`) o VIN personale dell'utente viene committato nel repository o stampato nei log CI (vedi `.gitignore` e audit automatico in `ci-simulator.yml`).

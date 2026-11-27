@@ -1,0 +1,187 @@
+import SwiftUI
+import Charts
+import StelvioDiagCore
+
+struct LiveTelemetryView: View {
+    @ObservedObject var viewModel: AppViewModel
+    @State private var markerText: String = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Controlli Acquisizione e Registrazione") {
+                    HStack(spacing: 12) {
+                        Button(viewModel.isPolling ? "Ferma Lettura" : "Avvia Lettura Live") {
+                            viewModel.togglePolling()
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button(viewModel.isRecording ? "Stop Reg." : "Registra") {
+                            viewModel.toggleRecording()
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(viewModel.isRecording ? .red : .accentColor)
+
+                        Button("Salva") {
+                            viewModel.saveCurrentSession()
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(viewModel.sampleHistory.isEmpty)
+                    }
+
+                    HStack {
+                        TextField("Marcatore evento (es. sfiato in 4a marcia)", text: $markerText)
+                        Button("Segna") {
+                            viewModel.addMarker(label: markerText)
+                            markerText = ""
+                        }
+                        .disabled(markerText.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+
+                    Toggle("Mostra variabili candidate / non applicabili", isOn: $viewModel.showCandidateVariables)
+                }
+
+                if !viewModel.sampleHistory.isEmpty {
+                    Section("Grafici Sincronizzati (Turbo Obiettivo vs Rilevata · Giri · ΔP DPF)") {
+                        Chart {
+                            ForEach(viewModel.sampleHistory.filter { $0.parameterId == "ecm_boost_target" || $0.parameterId == "ecm_boost_measured" }) { s in
+                                if let val = s.value {
+                                    LineMark(
+                                        x: .value("Tempo (s)", s.elapsedSec),
+                                        y: .value("mbar abs", val)
+                                    )
+                                    .foregroundStyle(by: .value("Segnale", s.parameterId == "ecm_boost_target" ? "Turbo Obiettivo" : "Turbo Misurato"))
+                                }
+                            }
+                        }
+                        .frame(height: 170)
+
+                        Chart {
+                            ForEach(viewModel.sampleHistory.filter { $0.parameterId == "ecm_dpf_diff_pressure" }) { s in
+                                if let val = s.value {
+                                    LineMark(
+                                        x: .value("Tempo (s)", s.elapsedSec),
+                                        y: .value("mbar", val)
+                                    )
+                                    .foregroundStyle(.purple)
+                                }
+                            }
+                            ForEach(viewModel.sessionMarkers) { marker in
+                                RuleMark(x: .value("Marcatore", marker.timestampOffsetSec))
+                                    .foregroundStyle(.orange)
+                                    .annotation(position: .top) {
+                                        Text(marker.label).font(.caption2)
+                                    }
+                            }
+                        }
+                        .frame(height: 140)
+                    }
+                }
+
+                Section("Parametri Selezionabili (\(displayedParameters.count))") {
+                    ForEach(displayedParameters) { param in
+                        let sample = viewModel.latestSamples[param.id]
+                        let health = viewModel.channelHealth[param.id]
+                        let freshness = effectiveFreshness(sample: sample, health: health)
+                        let isSelected = viewModel.selectedParameterIds.contains(param.id)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Button {
+                                    if isSelected {
+                                        viewModel.selectedParameterIds.remove(param.id)
+                                    } else if param.verificationLevel.isSelectableByDefault {
+                                        viewModel.selectedParameterIds.insert(param.id)
+                                    }
+                                } label: {
+                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(param.verificationLevel.isSelectableByDefault ? .blue : .secondary)
+                                }
+                                .buttonStyle(.plain)
+
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(param.nameIt).font(.subheadline.bold())
+                                    Text("\(param.ecu) · $\(param.serviceHex) \(param.didOrPidHex) · \(param.signalKind.labelIt)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                    if let origin = param.voltageOrigin {
+                                        Text("Origine: \(origin.labelIt)")
+                                            .font(.caption2)
+                                            .foregroundStyle(.blue)
+                                    }
+                                }
+
+                                Spacer()
+
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    if let v = sample?.value {
+                                        Text(String(format: "%.2f %@", v, param.unit))
+                                            .font(.headline.monospacedDigit())
+                                            .foregroundStyle(freshness.isMissingOrStale ? .orange : .primary)
+                                    } else {
+                                        Text("-- \(param.unit)")
+                                            .font(.headline.monospacedDigit())
+                                            .foregroundStyle(.red)
+                                    }
+
+                                    Text(freshness.badgeTextIt)
+                                        .font(.caption2.bold())
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1)
+                                        .background(badgeColor(freshness).opacity(0.18))
+                                        .foregroundStyle(badgeColor(freshness))
+                                        .clipShape(Capsule())
+                                }
+                            }
+
+                            if let h = health {
+                                Text(String(format: "Frequenza: %.2f Hz · Latenza media: %.0f ms (P95 %.0f ms) · Persi: %d/%d",
+                                            h.effectiveHz, h.averageLatencyMs, h.p95LatencyMs, h.droppedSamples, h.totalRequests))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            }
+
+                            if let check = param.independentPhysicalCheckIt {
+                                Text("Verifica fisica indipendente: \(check)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+            .navigationTitle("Dati Live e Grafici")
+        }
+    }
+
+    private var displayedParameters: [ParameterDefinition] {
+        guard let catalog = viewModel.catalog else { return [] }
+        return showCandidateFilter(catalog: catalog)
+    }
+
+    private func showCandidateFilter(catalog: DiagnosticCatalogBundle) -> [ParameterDefinition] {
+        if viewModel.showCandidateVariables {
+            return catalog.parameters
+        }
+        return catalog.verifiedParameters
+    }
+
+    private func effectiveFreshness(sample: SamplePoint?, health: ChannelHealth?) -> SampleFreshness {
+        if let sample, case .missing = sample.freshness {
+            return sample.freshness
+        }
+        if let health {
+            return health.freshness(at: viewModel.clockTick, staleThresholdSec: 2.5)
+        }
+        return sample?.freshness ?? .missing(reasonIt: "In attesa")
+    }
+
+    private func badgeColor(_ f: SampleFreshness) -> Color {
+        switch f {
+        case .fresh: return .green
+        case .stale: return .orange
+        case .missing: return .red
+        }
+    }
+}
