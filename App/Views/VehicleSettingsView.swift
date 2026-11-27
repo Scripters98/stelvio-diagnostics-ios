@@ -6,7 +6,20 @@ struct VehicleSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Vettura") {
+            Section("Vettura e Calibrazione") {
+                if let variants = viewModel.catalog?.variants {
+                    Picker("Profilo veicolo selezionato", selection: $viewModel.selectedVariantId) {
+                        ForEach(variants) { v in
+                            Text(v.displayName).tag(v.id)
+                        }
+                    }
+                    .onChange(of: viewModel.selectedVariantId) { _, _ in
+                        viewModel.refreshCalibrationVerification()
+                        viewModel.runSymptomAnalysis()
+                    }
+                }
+                LabeledContent("Identità SW letta da ECU", value: viewModel.calibrationVerification.readECUSoftwareNumber ?? "Non letta")
+                    .font(.caption)
                 Stepper("Anno modello: \(viewModel.vehicleModelYear)", value: $viewModel.vehicleModelYear, in: 2016...2025)
                     .onChange(of: viewModel.vehicleModelYear) { _, _ in viewModel.evaluateGovernance() }
                 Picker("Mercato d'origine", selection: $viewModel.marketOrigin) {

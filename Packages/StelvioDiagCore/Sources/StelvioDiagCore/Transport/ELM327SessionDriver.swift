@@ -51,15 +51,29 @@ public struct OBDBusTimingSnapshot: Codable, Sendable, Equatable {
     public let statusNoteIt: String
 }
 
-/// Driver diagnostico sopra `DiagnosticTransportProtocol`: gestisce init ELM327, adattamento live bus > 200 ms, headers CAN 29-bit FCA, probing ECU, DTC e polling ottimizzato.
+/// Esito della registrazione guidata dello zero ΔP DPF a quadro acceso e motore spento (KOEO).
+public enum KOEOZeroCalibrationOutcome: Sendable, Equatable {
+    case recorded(KOEODPFZeroCalibration)
+    case blocked(reasonIt: String)
+}
+
+/// Driver diagnostico sopra `DiagnosticTransportProtocol`:
+/// serializza rigorosamente l'accesso al bus (zero race condition sugli header CAN tra task concorrenti),
+/// traccia ogni richiesta/risposta grezza, verifica ECU+servizio+DID e mantiene separato l'ultimo campione valido dall'ultimo tentativo.
 public actor ELM327SessionDriver {
     private let transport: DiagnosticTransportProtocol
     private var currentHeader: String = ""
     private var currentCRA: String = ""
 
+    // Mutex asincrono interno per impedire rientranza Swift Actor durante sequenze multi-comando (`ATSH` + `ATCRA` + `22xxxx`)
+    private var isBusBusy: Bool = false
+    private var busWaiters: [CheckedContinuation<Void, Never>] = []
+
     public private(set) var interpreterState: ELMInterpreterState = .uninitialized
     public private(set) var supportedStandardPIDs: Set<String> = []
     public private(set) var channelHealth: [String: ChannelHealth] = [:]
+    public private(set) var lastValidSamples: [String: SamplePoint] = [:]
+    public private(set) var recentRequestTraces: [OBDRequestTrace] = []
     private var latestValuesCache: [String: Double] = [:]
 
     // Controllore adattivo bus lento (> 200 ms) + staggering round-robin
@@ -76,6 +90,35 @@ public actor ELM327SessionDriver {
     private var frameCountHintSupported: Bool = true
     private var mediumRoundRobinCursor: Int = 0
     private var slowRoundRobinCursor: Int = 0
+    private var dpfCounterRoundRobinCursor: Int = 0
+
+    /// Canali prioritari del profilo dedicato DPF (interrogati ogni ciclo in sequenza su ECM).
+    public static let dpfDedicatedFastParameterIds: [String] = [
+        "ecm_dpf_diff_pressure",
+        "ecm_rpm",
+        "ecm_dpf_temp_up",
+        "ecm_dpf_temp_down",
+        "ecm_dpf_soot_grams",
+        "ecm_dpf_clogging_pct",
+        "ecm_dpf_regen_progress",
+        "ecm_fuel_after"
+    ]
+
+    /// Contatori storici DPF interrogati a frequenza ridotta nel profilo dedicato DPF.
+    public static let dpfDedicatedSlowCounterIds: Set<String> = [
+        "ecm_dpf_interrupted_regens",
+        "ecm_dpf_total_regens",
+        "ecm_dpf_km_since_regen",
+        "ecm_dpf_flow_res_regens",
+        "ecm_dpf_mean_distance",
+        "ecm_dpf_mean_duration",
+        "ecm_dpf_km_replacement",
+        "ecm_dpf_mean_regen_temp",
+        "ecm_dpf_forced_regen_state",
+        "ecm_coolant_temp",
+        "ecm_egt_turbo_in",
+        "ecm_inj_adv_after"
+    ]
 
     public init(transport: DiagnosticTransportProtocol, timingProfile: OBDBusTimingProfile = .autoAdaptive) {
         self.transport = transport
@@ -85,7 +128,35 @@ public actor ELM327SessionDriver {
         self.currentHostTimeoutSec = timingProfile.hostTimeoutSec
     }
 
+    private func acquireBusLock() async {
+        if !isBusBusy {
+            isBusBusy = true
+            return
+        }
+        await withCheckedContinuation { cont in
+            busWaiters.append(cont)
+        }
+    }
+
+    private func releaseBusLock() {
+        if !busWaiters.isEmpty {
+            let next = busWaiters.removeFirst()
+            next.resume()
+        } else {
+            isBusBusy = false
+        }
+    }
+
+    private func appendTrace(_ trace: OBDRequestTrace) {
+        recentRequestTraces.append(trace)
+        if recentRequestTraces.count > 400 {
+            recentRequestTraces.removeFirst(recentRequestTraces.count - 400)
+        }
+    }
+
     public func setTimingProfile(_ profile: OBDBusTimingProfile) async {
+        await acquireBusLock()
+        defer { releaseBusLock() }
         requestedTimingProfile = profile
         currentATSTHex = profile.initialATSTHex
         currentATSTMs = profile.initialATSTMs
@@ -101,7 +172,6 @@ public actor ELM327SessionDriver {
         let sorted = recentBusLatenciesMs.sorted()
         let p95 = sorted.isEmpty ? ewmaLatencyMs : sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
         let effLatencySec = max(0.05, max(ewmaLatencyMs, p95) / 1000.0)
-        // Soglia scaduto dinamica: su bus lenti > 200 ms evita falsi allarmi "Scaduto"
         let staleSec = max(2.5, effLatencySec * Double(max(4, min(14, activeChannelCount))) * 2.2)
 
         let note: String
@@ -129,9 +199,12 @@ public actor ELM327SessionDriver {
         )
     }
 
-    /// Inizializza ELM327 per Alfa Romeo Stelvio (ATAT1 adaptive timing + ATST64 408 ms sicuro anche per bus >200 ms + ATSP7 CAN 29-bit 500 kbps).
     public func initializeELM() async throws -> ELMInterpreterState {
+        await acquireBusLock()
+        defer { releaseBusLock() }
         interpreterState = .resetting
+        currentHeader = ""
+        currentCRA = ""
         let atzResp = try await transport.sendCommand("ATZ", timeoutSec: 3.5)
         let elmVer = atzResp.replacingOccurrences(of: ">", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -170,12 +243,13 @@ public actor ELM327SessionDriver {
         return interpreterState
     }
 
-    /// Interroga i bitmask SAE J1979 (`0100`, `0120`, `0140`) per conoscere quali PID standard sono supportati dalla vettura.
     public func querySupportedOBDPIDs() async throws -> Set<String> {
-        try await setTargetHeaders(requestHeader: "18DB33F1", responseHeader: nil)
+        await acquireBusLock()
+        defer { releaseBusLock() }
+        try await setTargetHeadersUnlocked(requestHeader: "18DB33F1", responseHeader: nil)
         var supported = Set<String>()
         for (basePid, offset) in [("0100", 0x00), ("0120", 0x20), ("0140", 0x40)] {
-            let raw = try await transport.sendCommand(basePid, timeoutSec: 2.0)
+            let raw = try await transport.sendCommand(basePid, timeoutSec: currentHostTimeoutSec)
             let msgs = ISOTPReassembler.parseRawELMResponse(raw)
             for msg in msgs where msg.payload.count >= 6 && msg.payload[0] == 0x41 {
                 let b1 = UInt32(msg.payload[2])
@@ -195,8 +269,9 @@ public actor ELM327SessionDriver {
         return supported
     }
 
-    /// Verifica raggiungibilità dei moduli definiti nel catalogo Giorgio 949.
     public func probeModules(_ specs: [VehicleModuleSpec]) async -> [ECUCommunicationState] {
+        await acquireBusLock()
+        defer { releaseBusLock() }
         var states: [ECUCommunicationState] = []
 
         for spec in specs {
@@ -219,12 +294,12 @@ public actor ELM327SessionDriver {
 
             let t0 = Date()
             do {
-                try await setTargetHeaders(
+                try await setTargetHeadersUnlocked(
                     requestHeader: spec.requestHeader,
                     responseHeader: spec.responseHeader.contains("*") ? nil : spec.responseHeader
                 )
                 let probeCmd = spec.id == "obd" ? "0100" : "22F187"
-                let raw = try await transport.sendCommand(probeCmd, timeoutSec: 1.5)
+                let raw = try await transport.sendCommand(probeCmd, timeoutSec: max(2.2, currentHostTimeoutSec))
                 let latMs = Date().timeIntervalSince(t0) * 1000.0
                 let msgs = ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: spec.responseHeader)
 
@@ -243,9 +318,9 @@ public actor ELM327SessionDriver {
                             failureReasonIt: "Nessuna risposta (NO DATA). Su questo esemplare il modulo potrebbe non essere installato o non rispondere su C1-CAN."
                         )
                     )
-                } else if let validMsg = msgs.first(where: { !$0.payload.isEmpty }) {
+                } else if let validMsg = msgs.first(where: { !$0.payload.isEmpty && !$0.isTruncated }) {
                     let isNeg = validMsg.payload[0] == 0x7F
-                    let identity: ECUIdentity? = spec.id == "ecm" ? await readECMIdentityIfAvailable(protocolDesc: spec.canBus) : nil
+                    let identity: ECUIdentity? = spec.id == "ecm" ? await readECMIdentityUnlocked(protocolDesc: spec.canBus) : nil
                     states.append(
                         ECUCommunicationState(
                             moduleId: spec.id,
@@ -296,27 +371,36 @@ public actor ELM327SessionDriver {
         return states
     }
 
-    private func readECMIdentityIfAvailable(protocolDesc: String) async -> ECUIdentity? {
-        try? await setTargetHeaders(requestHeader: "18DA10F1", responseHeader: "18DAF110")
-        let vin = await readASCIIUDS(did: "F190")
-        let hw = await readASCIIUDS(did: "F187")
-        let sw = await readASCIIUDS(did: "F194")
+    private func readECMIdentityUnlocked(protocolDesc: String) async -> ECUIdentity? {
+        try? await setTargetHeadersUnlocked(requestHeader: "18DA10F1", responseHeader: "18DAF110")
+        let vin = await readASCIIUDSUnlocked(did: "F190")
+        let hw = await readASCIIUDSUnlocked(did: "F187")
+        let boschHw = await readASCIIUDSUnlocked(did: "F191")
+        var sw = await readASCIIUDSUnlocked(did: "F194")
+        if sw == nil {
+            sw = await readASCIIUDSUnlocked(did: "F188")
+        }
         return ECUIdentity(
             ecu: "ECM",
             protocolDescription: protocolDesc,
             vin: vin,
-            boschHw: "0281033903",
+            boschHw: boschHw ?? "0281033903",
             fcaHw: hw,
             swNumber: sw,
-            calNumber: sw == "10SW043727" ? "52139019" : nil,
+            calNumber: (sw?.contains("10SW043727") == true) ? "52139019" : ((sw?.contains("10SW021276") == true) ? "52090264" : nil),
             bootSoftware: "SB_V23.00.01/1793",
-            notesIt: sw == "10SW021276" ? "UDS legge 10SW021276 (EEPROM); se la Flash è stata aggiornata in Bootmode a 10SW043727 il codice attivo è G142_V1." : nil
+            notesIt: sw == "10SW021276" ? "UDS legge 10SW021276 (EEPROM); se la Flash è stata aggiornata in Bootmode a 10SW043727 verificare con file binario." : nil
         )
     }
 
-    private func readASCIIUDS(did: String) async -> String? {
-        guard let raw = try? await transport.sendCommand("22\(did)", timeoutSec: 1.5),
-              let msg = ISOTPReassembler.parseRawELMResponse(raw).first(where: { $0.payload.count > 3 && $0.payload[0] == 0x62 }) else {
+    private func readASCIIUDSUnlocked(did: String) async -> String? {
+        let didHi = UInt8(did.prefix(2), radix: 16)
+        let didLo = UInt8(did.suffix(2), radix: 16)
+        guard let raw = try? await transport.sendCommand("22\(did)", timeoutSec: max(2.2, currentHostTimeoutSec)),
+              let msg = ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: "18DAF110").first(where: {
+                  !$0.isTruncated && $0.payload.count > 3 && $0.payload[0] == 0x62 &&
+                      (didHi == nil || $0.payload[1] == didHi) && (didLo == nil || $0.payload[2] == didLo)
+              }) else {
             return nil
         }
         let asciiBytes = msg.payload.dropFirst(3).filter { $0 >= 0x20 && $0 <= 0x7E }
@@ -324,19 +408,24 @@ public actor ELM327SessionDriver {
         return (s?.isEmpty ?? true) ? nil : s
     }
 
-    /// Legge i DTC UDS (`$19 02 AF`) + Freeze Frame su ECM e, quando richiesto, su tutte le centraline C1-CAN raggiungibili.
     public func readDTCs(catalog: [DTCCatalogEntry]) async throws -> [DTCRecord] {
-        var collected: [DTCRecord] = []
-        try await setTargetHeaders(requestHeader: "18DA10F1", responseHeader: "18DAF110")
+        await acquireBusLock()
+        defer { releaseBusLock() }
+        return try await readDTCsUnlocked(catalog: catalog)
+    }
 
-        if let rawUDS = try? await transport.sendCommand("1902AF", timeoutSec: 2.5) {
-            for msg in ISOTPReassembler.parseRawELMResponse(rawUDS, defaultHeader: "18DAF110") {
+    private func readDTCsUnlocked(catalog: [DTCCatalogEntry]) async throws -> [DTCRecord] {
+        var collected: [DTCRecord] = []
+        try await setTargetHeadersUnlocked(requestHeader: "18DA10F1", responseHeader: "18DAF110")
+
+        if let rawUDS = try? await transport.sendCommand("1902AF", timeoutSec: max(2.5, currentHostTimeoutSec)) {
+            for msg in ISOTPReassembler.parseRawELMResponse(rawUDS, defaultHeader: "18DAF110") where !msg.isTruncated {
                 collected.append(contentsOf: DTCDecoder.decodeUDS1902(payload: msg.payload, ecu: "ECM", catalog: catalog))
             }
         }
 
         if collected.isEmpty {
-            try await setTargetHeaders(requestHeader: "18DB33F1", responseHeader: nil)
+            try await setTargetHeadersUnlocked(requestHeader: "18DB33F1", responseHeader: nil)
             if let raw03 = try? await transport.sendCommand("03", timeoutSec: 2.0) {
                 for msg in ISOTPReassembler.parseRawELMResponse(raw03) {
                     collected.append(contentsOf: DTCDecoder.decodeOBDMode03Family(payload: msg.payload, ecu: "OBD", serviceName: "OBD $03", isPending: false, catalog: catalog))
@@ -349,19 +438,20 @@ public actor ELM327SessionDriver {
             }
         }
 
-        return await attachFreezeFrameIfAvailable(to: collected)
+        return await attachFreezeFrameUnlocked(to: collected)
     }
 
-    /// Scansiona in sequenza tutte le centraline C1-CAN accessibili (ECM, TCM, BCM, IPC, AWD, RFHUB) per leggere eventuali DTC di rete.
     public func scanAllModulesDTCs(modules: [VehicleModuleSpec], catalog: [DTCCatalogEntry]) async -> [DTCRecord] {
+        await acquireBusLock()
+        defer { releaseBusLock() }
         var collected: [DTCRecord] = []
         var seenIds = Set<String>()
 
         for mod in modules where mod.id != "obd" && !mod.requiredAdapterCable.contains("A5") && !mod.requiredAdapterCable.contains("A6") {
             let expectedResp = mod.responseHeader.contains("*") ? nil : mod.responseHeader
-            guard (try? await setTargetHeaders(requestHeader: mod.requestHeader, responseHeader: expectedResp)) != nil else { continue }
-            if let raw = try? await transport.sendCommand("1902AF", timeoutSec: 2.0) {
-                for msg in ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: mod.responseHeader) {
+            guard (try? await setTargetHeadersUnlocked(requestHeader: mod.requestHeader, responseHeader: expectedResp)) != nil else { continue }
+            if let raw = try? await transport.sendCommand("1902AF", timeoutSec: 2.2) {
+                for msg in ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: mod.responseHeader) where !msg.isTruncated {
                     let recs = DTCDecoder.decodeUDS1902(payload: msg.payload, ecu: mod.shortName, catalog: catalog)
                     for r in recs where !seenIds.contains(r.id) {
                         seenIds.insert(r.id)
@@ -371,22 +461,23 @@ public actor ELM327SessionDriver {
             }
         }
 
-        if let ecmObd = try? await readDTCs(catalog: catalog) {
+        if let ecmObd = try? await readDTCsUnlocked(catalog: catalog) {
             for r in ecmObd where !seenIds.contains(r.id) {
                 seenIds.insert(r.id)
                 collected.append(r)
             }
         }
-        return await attachFreezeFrameIfAvailable(to: collected)
+        return await attachFreezeFrameUnlocked(to: collected)
     }
 
-    /// Cancellazione DTC UDS (`$14 FF FF FF`) subordinata a motore spento, sblocco SGW e conferma manuale (zero retry automatici).
     public func clearDTCs(
         targetModules: [VehicleModuleSpec],
         sgwState: SGWUnlockState,
         rpm: Double?,
         operatorConfirmed: Bool
     ) async -> ProtectedOperationOutcome {
+        await acquireBusLock()
+        defer { releaseBusLock() }
         var blockers: [String] = []
         if !sgwState.allowsProtectedWrites {
             blockers.append("SGW bloccato: \(sgwState.labelIt)")
@@ -405,7 +496,7 @@ public actor ELM327SessionDriver {
         var clearedModules: [String] = []
         for mod in targetModules where mod.id != "obd" && !mod.requiredAdapterCable.contains("A5") && !mod.requiredAdapterCable.contains("A6") {
             do {
-                try await setTargetHeaders(requestHeader: mod.requestHeader, responseHeader: mod.responseHeader.contains("*") ? nil : mod.responseHeader)
+                try await setTargetHeadersUnlocked(requestHeader: mod.requestHeader, responseHeader: mod.responseHeader.contains("*") ? nil : mod.responseHeader)
                 let raw = try await transport.sendCommand("14FFFFFF", timeoutSec: 2.5)
                 let msgs = ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: mod.responseHeader)
                 if let first = msgs.first, first.payload.first == 0x54 {
@@ -431,14 +522,13 @@ public actor ELM327SessionDriver {
         )
     }
 
-    private func attachFreezeFrameIfAvailable(to dtcs: [DTCRecord]) async -> [DTCRecord] {
+    private func attachFreezeFrameUnlocked(to dtcs: [DTCRecord]) async -> [DTCRecord] {
         guard !dtcs.isEmpty else { return dtcs }
         var ffEntries: [FreezeFrameEntry] = []
-        if (try? await setTargetHeaders(requestHeader: "18DA10F1", responseHeader: "18DAF110")) != nil,
+        if (try? await setTargetHeadersUnlocked(requestHeader: "18DA10F1", responseHeader: "18DAF110")) != nil,
            let rawFF = try? await transport.sendCommand("1904FFFFFF01", timeoutSec: 2.0),
            let msg = ISOTPReassembler.parseRawELMResponse(rawFF, defaultHeader: "18DAF110").first,
            msg.payload.count >= 6, msg.payload[0] == 0x59, msg.payload[1] == 0x04 {
-            // Decodifica euristica dei DID comuni eventualmente restituiti nel snapshot 19 04 (10 00 RPM, 10 03 ECT)
             let bytes = msg.payload
             for idx in 0..<(bytes.count - 3) {
                 if bytes[idx] == 0x10 && bytes[idx + 1] == 0x00 {
@@ -469,222 +559,399 @@ public actor ELM327SessionDriver {
         }
     }
 
-    /// Acquisisce un ciclo di campioni ottimizzato: raggruppamento per header CAN, deduplicazione di DID condivisi (es. IBS/TPMS), frame-count hint `" 1"`, priorità 3 livelli e calcolo canali derivati.
+    /// Procedura guidata in sola lettura a quadro acceso e motore spento (KOEO) per registrare lo zero del ΔP DPF (`22 18 E2`).
+    public func recordGuidedKOEODPFZero(
+        dpDefinition: ParameterDefinition,
+        rpmDefinition: ParameterDefinition,
+        sampleCount: Int = 3,
+        sessionStart: Date = Date()
+    ) async -> KOEOZeroCalibrationOutcome {
+        let checkBatch = await pollParameters([rpmDefinition], sessionStart: sessionStart, scheduleMode: .uniformEveryCycle)
+        guard let rpmSample = checkBatch.first(where: { $0.parameterId == rpmDefinition.id }),
+              let rpmValue = rpmSample.value else {
+            let reason = checkBatch.first?.attemptStatus?.explanationIt ?? "Impossibile verificare regime motore (221000): controllare quadro acceso MAR."
+            return .blocked(reasonIt: reason)
+        }
+        guard rpmValue <= 50.0 else {
+            return .blocked(reasonIt: String(format: "Motore acceso (%.0f giri/min): spegnere il motore e lasciare solo il quadro acceso (MAR) per registrare lo zero del ΔP.", rpmValue))
+        }
+
+        var collectedValues: [Double] = []
+        var rawHexes: [String] = []
+        var rawInts: [Int] = []
+
+        for _ in 0..<max(1, sampleCount) {
+            let pts = await pollParameters([dpDefinition], sessionStart: sessionStart, scheduleMode: .uniformEveryCycle)
+            if let s = pts.first(where: { $0.parameterId == dpDefinition.id }), let val = s.value {
+                collectedValues.append(val)
+                rawHexes.append(s.rawHex)
+                if let rInt = s.rawInteger { rawInts.append(rInt) }
+            } else {
+                let failReason = pts.first?.attemptStatus?.explanationIt ?? "Lettura 2218E2 fallita"
+                return .blocked(reasonIt: "Zero ΔP non registrabile: \(failReason)")
+            }
+        }
+
+        let meanOffset = collectedValues.reduce(0, +) / Double(collectedValues.count)
+        return .recorded(
+            KOEODPFZeroCalibration(
+                recordedAt: Date(),
+                offsetMbar: meanOffset,
+                sampleCount: collectedValues.count,
+                rawHexSamples: rawHexes,
+                rawIntSamples: rawInts,
+                verifiedEngineOffRPM: rpmValue
+            )
+        )
+    }
+
+    /// Acquisisce un ciclo di campioni validati:
+    /// - garantisce interrogazione adiacente per coppie MAP/Rail/MAF/VGT/EGR,
+    /// - supporta il profilo dedicato DPF (`dpfDedicated`),
+    /// - verifica ECU + servizio + DID eco,
+    /// - in caso di DID inatteso lascia invariato il parametro richiesto e instrada l'eventuale risposta valida al parametro corrispondente.
     public func pollParameters(
         _ params: [ParameterDefinition],
         sessionStart: Date,
         totalChannelCount: Int? = nil,
         cycleIndex: Int = 0,
         scheduleMode: PollingScheduleMode = .uniformEveryCycle,
-        useFrameCountOptimization: Bool = true
+        useFrameCountOptimization: Bool = true,
+        allCatalogParameters: [ParameterDefinition] = []
     ) async -> [SamplePoint] {
+        await acquireBusLock()
+        defer { releaseBusLock() }
         var samples: [SamplePoint] = []
-        let nowGlobal = Date()
-        let activeCount = totalChannelCount ?? params.count
+            let activeCount = totalChannelCount ?? params.count
 
-        let calculatedParams = params.filter { $0.serviceHex.uppercased() == "CALC" }
-        let busParams = params.filter { $0.serviceHex.uppercased() != "CALC" }
+            let calculatedParams = params.filter { $0.serviceHex.uppercased() == "CALC" }
+            let rawBusParams = params.filter { $0.serviceHex.uppercased() != "CALC" }
+            let orderedBusParams = PairedSignalEvaluator.enforceAdjacentPairOrder(rawBusParams)
 
-        let scheduledBusParams: [ParameterDefinition]
-        if scheduleMode == .priorityOptimized && cycleIndex > 0 {
-            let fastParams = busParams.filter { $0.inferredPriorityTier == .fast }
-            let mediumParams = busParams.filter { $0.inferredPriorityTier == .medium }
-            let slowParams = busParams.filter { $0.inferredPriorityTier == .slow }
+            let scheduledBusParams: [ParameterDefinition]
+            switch scheduleMode {
+            case .uniformEveryCycle:
+                scheduledBusParams = orderedBusParams
 
-            // Su bus > 200 ms riduce i picchi per ciclo con staggering round-robin invece di interrogare tutti gli slow insieme.
-            let maxMediumPerCycle = isSlowBusDetected ? 1 : 2
-            let maxSlowPerCycle = 1
+            case .dpfDedicated:
+                let byId = Dictionary(uniqueKeysWithValues: orderedBusParams.map { ($0.id, $0) })
+                var fastDPF: [ParameterDefinition] = Self.dpfDedicatedFastParameterIds.compactMap { byId[$0] }
+                let fastSet = Set(fastDPF.map(\.id))
+                let slowCounters = orderedBusParams.filter { !fastSet.contains($0.id) && Self.dpfDedicatedSlowCounterIds.contains($0.id) }
+                let otherSelected = orderedBusParams.filter { !fastSet.contains($0.id) && !Self.dpfDedicatedSlowCounterIds.contains($0.id) }
 
-            var picked = fastParams
-            if !mediumParams.isEmpty {
-                for offset in 0..<min(maxMediumPerCycle, mediumParams.count) {
-                    picked.append(mediumParams[(mediumRoundRobinCursor + offset) % mediumParams.count])
-                }
-                mediumRoundRobinCursor = (mediumRoundRobinCursor + maxMediumPerCycle) % mediumParams.count
-            }
-            if !slowParams.isEmpty && (cycleIndex % (isSlowBusDetected ? 3 : 2) == 0) {
-                for offset in 0..<min(maxSlowPerCycle, slowParams.count) {
-                    picked.append(slowParams[(slowRoundRobinCursor + offset) % slowParams.count])
-                }
-                slowRoundRobinCursor = (slowRoundRobinCursor + maxSlowPerCycle) % slowParams.count
-            }
-            scheduledBusParams = picked
-        } else {
-            scheduledBusParams = busParams
-        }
-
-        // Raggruppa per header ECU (ordine di prima comparsa) e deduplica i comandi identici preservando l'ordine relativo intra-ECU.
-        struct BusGroup {
-            let key: String
-            let representative: ParameterDefinition
-            var members: [ParameterDefinition]
-        }
-        var headerClusterOrder: [String] = []
-        var paramsByHeaderCluster: [String: [ParameterDefinition]] = [:]
-        for p in scheduledBusParams {
-            let hKey = "\(p.canRequestHeader)|\(p.canResponseHeader)"
-            if paramsByHeaderCluster[hKey] == nil {
-                headerClusterOrder.append(hKey)
-                paramsByHeaderCluster[hKey] = []
-            }
-            paramsByHeaderCluster[hKey]?.append(p)
-        }
-        var groupIndexByKey: [String: Int] = [:]
-        var groups: [BusGroup] = []
-        for hKey in headerClusterOrder {
-            for p in paramsByHeaderCluster[hKey] ?? [] {
-                let k = "\(hKey)|\(p.requestHexCommand)"
-                if let idx = groupIndexByKey[k] {
-                    groups[idx].members.append(p)
+                if cycleIndex == 0 {
+                    scheduledBusParams = fastDPF + slowCounters + otherSelected
                 } else {
-                    groupIndexByKey[k] = groups.count
-                    groups.append(BusGroup(key: k, representative: p, members: [p]))
+                    // Contatori storici interrogati a frequenza ridotta (1 ogni 6 cicli) per massimizzare Hz su ΔP, giri e temperature DPF
+                    if !slowCounters.isEmpty && cycleIndex % 6 == 0 {
+                        fastDPF.append(slowCounters[dpfCounterRoundRobinCursor % slowCounters.count])
+                        dpfCounterRoundRobinCursor = (dpfCounterRoundRobinCursor + 1) % slowCounters.count
+                    }
+                    if !otherSelected.isEmpty && cycleIndex % 4 == 0 {
+                        fastDPF.append(otherSelected[mediumRoundRobinCursor % otherSelected.count])
+                        mediumRoundRobinCursor = (mediumRoundRobinCursor + 1) % otherSelected.count
+                    }
+                    scheduledBusParams = PairedSignalEvaluator.enforceAdjacentPairOrder(fastDPF)
+                }
+
+            case .priorityOptimized:
+                if cycleIndex == 0 {
+                    scheduledBusParams = orderedBusParams
+                } else {
+                    let fastParams = orderedBusParams.filter { $0.inferredPriorityTier == .fast }
+                    let mediumParams = orderedBusParams.filter { $0.inferredPriorityTier == .medium }
+                    let slowParams = orderedBusParams.filter { $0.inferredPriorityTier == .slow }
+
+                    let maxMediumPerCycle = isSlowBusDetected ? 1 : 2
+                    let maxSlowPerCycle = 1
+
+                    var picked = fastParams
+                    if !mediumParams.isEmpty {
+                        for offset in 0..<min(maxMediumPerCycle, mediumParams.count) {
+                            picked.append(mediumParams[(mediumRoundRobinCursor + offset) % mediumParams.count])
+                        }
+                        mediumRoundRobinCursor = (mediumRoundRobinCursor + maxMediumPerCycle) % mediumParams.count
+                    }
+                    if !slowParams.isEmpty && (cycleIndex % (isSlowBusDetected ? 3 : 2) == 0) {
+                        for offset in 0..<min(maxSlowPerCycle, slowParams.count) {
+                            picked.append(slowParams[(slowRoundRobinCursor + offset) % slowParams.count])
+                        }
+                        slowRoundRobinCursor = (slowRoundRobinCursor + maxSlowPerCycle) % slowParams.count
+                    }
+                    scheduledBusParams = PairedSignalEvaluator.enforceAdjacentPairOrder(picked)
                 }
             }
-        }
 
-        for group in groups {
-            let rep = group.representative
-            let t0 = Date()
-            do {
-                let expectedResp = rep.canResponseHeader.contains("*") ? nil : rep.canResponseHeader
-                try await setTargetHeaders(requestHeader: rep.canRequestHeader, responseHeader: expectedResp)
-                let useHint = useFrameCountOptimization && frameCountHintSupported
-                var wireCommand = useHint ? rep.optimizedELMCommand : rep.requestHexCommand
-                var raw = try await transport.sendCommand(wireCommand, timeoutSec: currentHostTimeoutSec)
-                // Fallback automatico per cloni che rifiutano suffisso `" 1"` con `"?"`
-                if useHint && raw.trimmingCharacters(in: .whitespacesAndNewlines) == "?" {
-                    frameCountHintSupported = false
-                    wireCommand = rep.requestHexCommand
-                    raw = try await transport.sendCommand(wireCommand, timeoutSec: currentHostTimeoutSec)
+            // Indice di routing per attribuire eventuali risposte ritardate con DID eco diverso a un parametro univoco compatibile
+            let candidatePool = allCatalogParameters.isEmpty ? params : allCatalogParameters
+            let paramsByHeaderAndCommand = Dictionary(grouping: candidatePool.filter { $0.verificationLevel.isSelectableByDefault && $0.serviceHex.uppercased() != "CALC" }) {
+                "\($0.canResponseHeader.uppercased())|\($0.requestHexCommand)"
+            }
+
+            struct BusGroup {
+                let key: String
+                let representative: ParameterDefinition
+                var members: [ParameterDefinition]
+            }
+            var headerClusterOrder: [String] = []
+            var paramsByHeaderCluster: [String: [ParameterDefinition]] = [:]
+            for p in scheduledBusParams {
+                let hKey = "\(p.canRequestHeader)|\(p.canResponseHeader)"
+                if paramsByHeaderCluster[hKey] == nil {
+                    headerClusterOrder.append(hKey)
+                    paramsByHeaderCluster[hKey] = []
                 }
-                let latencyMs = Date().timeIntervalSince(t0) * 1000.0
-                await recordBusLatencyAndAdapt(latencyMs: latencyMs, hadTimeoutOrNoData: raw.uppercased().contains("NO DATA"))
-                let msgs = ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: rep.canResponseHeader)
-                let msg = msgs.first(where: { $0.canSourceHeader == rep.canResponseHeader || msgs.count == 1 }) ?? msgs.first
-
-                for param in group.members {
-                    var health = channelHealth[param.id] ?? ChannelHealth(parameterId: param.id)
-                    if health.sessionStartDate == nil { health.sessionStartDate = sessionStart }
-                    health.totalRequests += 1
-                    health.activeChannelCount = activeCount
-
-                    guard let msg else {
-                        health.droppedSamples += 1
-                        health.lastErrorIt = "Nessuna risposta ricevuta"
-                        channelHealth[param.id] = health
-                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: Date().timeIntervalSince(sessionStart), value: nil, rawHex: "", latencyMs: latencyMs, freshness: .missing(reasonIt: "Nessuna risposta")))
-                        continue
+                paramsByHeaderCluster[hKey]?.append(p)
+            }
+            var groupIndexByKey: [String: Int] = [:]
+            var groups: [BusGroup] = []
+            for hKey in headerClusterOrder {
+                for p in paramsByHeaderCluster[hKey] ?? [] {
+                    let k = "\(hKey)|\(p.requestHexCommand)"
+                    if let idx = groupIndexByKey[k] {
+                        groups[idx].members.append(p)
+                    } else {
+                        groupIndexByKey[k] = groups.count
+                        groups.append(BusGroup(key: k, representative: p, members: [p]))
                     }
-
-                    if msg.isTruncated {
-                        health.droppedSamples += 1
-                        health.lastErrorIt = msg.errorReasonIt ?? "Risposta troncata"
-                        channelHealth[param.id] = health
-                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: Date().timeIntervalSince(sessionStart), value: nil, rawHex: msg.payloadHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
-                        continue
-                    }
-
-                    if let errReason = msg.errorReasonIt, msg.payload.isEmpty {
-                        health.droppedSamples += 1
-                        health.lastErrorIt = errReason
-                        channelHealth[param.id] = health
-                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: Date().timeIntervalSince(sessionStart), value: nil, rawHex: "", latencyMs: latencyMs, freshness: .missing(reasonIt: errReason)))
-                        continue
-                    }
-
-                    switch ParameterDecoder.decode(payload: msg.payload, definition: param) {
-                    case .valid(let val, _, let rawHex):
-                        let sampleDate = Date()
-                        health.validResponses += 1
-                        health.lastSampleDate = sampleDate
-                        health.lastErrorIt = nil
-                        health.recentLatenciesMs.append(latencyMs)
-                        if health.recentLatenciesMs.count > 40 { health.recentLatenciesMs.removeFirst() }
-                        channelHealth[param.id] = health
-                        latestValuesCache[param.id] = val
-                        samples.append(SamplePoint(parameterId: param.id, timestamp: sampleDate, elapsedSec: sampleDate.timeIntervalSince(sessionStart), value: val, rawHex: rawHex, latencyMs: latencyMs, freshness: .fresh))
-
-                    case .truncated(let exp, let act, let rawHex):
-                        health.droppedSamples += 1
-                        health.lastErrorIt = "Payload troncato (\(act)B/\(exp)B)"
-                        channelHealth[param.id] = health
-                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: rawHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
-
-                    case .negativeResponse(_, let nrcHex, let desc):
-                        health.droppedSamples += 1
-                        health.lastErrorIt = "\(desc) [\(nrcHex)]"
-                        channelHealth[param.id] = health
-                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: msg.payloadHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
-
-                    case .sentinelUnavailable(_, let rawHex):
-                        health.droppedSamples += 1
-                        health.lastErrorIt = "Valore sentinella non disponibile"
-                        channelHealth[param.id] = health
-                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: rawHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
-
-                    case .outOfRange(let val, let minV, let maxV, let rawHex):
-                        health.droppedSamples += 1
-                        health.lastErrorIt = String(format: "Fuori intervallo (%.2f oltre %.0f..%.0f)", val, minV, maxV)
-                        channelHealth[param.id] = health
-                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: rawHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
-                    }
-                }
-            } catch {
-                let latMs = Date().timeIntervalSince(t0) * 1000.0
-                if case TransportError.timeout = error {
-                    await recordBusLatencyAndAdapt(latencyMs: latMs, hadTimeoutOrNoData: true)
-                }
-                for param in group.members {
-                    var health = channelHealth[param.id] ?? ChannelHealth(parameterId: param.id)
-                    if health.sessionStartDate == nil { health.sessionStartDate = sessionStart }
-                    health.totalRequests += 1
-                    health.activeChannelCount = activeCount
-                    health.droppedSamples += 1
-                    health.lastErrorIt = error.localizedDescription
-                    channelHealth[param.id] = health
-                    samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: "", latencyMs: latMs, freshness: .missing(reasonIt: error.localizedDescription)))
                 }
             }
-        }
 
-        // Calcolo canali derivati a costo zero sul bus CAN
-        for calcParam in calculatedParams {
-            var health = channelHealth[calcParam.id] ?? ChannelHealth(parameterId: calcParam.id)
-            if health.sessionStartDate == nil { health.sessionStartDate = sessionStart }
-            health.totalRequests += 1
-            health.activeChannelCount = activeCount
-            if let computed = AppCalculatedEvaluator.evaluate(definitionId: calcParam.id, valuesByParamId: latestValuesCache) {
+            for group in groups {
+                let rep = group.representative
+                let t0 = Date()
+                do {
+                    let expectedResp = rep.canResponseHeader.contains("*") ? nil : rep.canResponseHeader
+                    try await setTargetHeadersUnlocked(requestHeader: rep.canRequestHeader, responseHeader: expectedResp)
+                    let useHint = useFrameCountOptimization && frameCountHintSupported
+                    var wireCommand = useHint ? rep.optimizedELMCommand : rep.requestHexCommand
+                    var raw = try await transport.sendCommand(wireCommand, timeoutSec: currentHostTimeoutSec)
+                    if useHint && raw.trimmingCharacters(in: .whitespacesAndNewlines) == "?" {
+                        frameCountHintSupported = false
+                        wireCommand = rep.requestHexCommand
+                        raw = try await transport.sendCommand(wireCommand, timeoutSec: currentHostTimeoutSec)
+                    }
+                    let attemptDate = Date()
+                    let latencyMs = attemptDate.timeIntervalSince(t0) * 1000.0
+                    let upperRaw = raw.uppercased()
+                    await recordBusLatencyAndAdaptUnlocked(latencyMs: latencyMs, hadTimeoutOrNoData: upperRaw.contains("NO DATA"))
+
+                    let msgs = ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: rep.canResponseHeader)
+                    let matchingHeaderMsg = msgs.first(where: {
+                        rep.canResponseHeader.contains("*") || $0.canSourceHeader.uppercased() == rep.canResponseHeader.uppercased()
+                    })
+                    let selectedMsg = matchingHeaderMsg ?? msgs.first
+
+                    for param in group.members {
+                        var health = channelHealth[param.id] ?? ChannelHealth(parameterId: param.id)
+                        if health.sessionStartDate == nil { health.sessionStartDate = sessionStart }
+                        health.totalRequests += 1
+                        health.activeChannelCount = activeCount
+                        let elapsed = max(0, attemptDate.timeIntervalSince(sessionStart))
+
+                        guard let msg = selectedMsg else {
+                            let st: ReadAttemptStatus = upperRaw.contains("NO DATA") ? .noData : .adapterError(detailIt: "Risposta vuota dall'adattatore")
+                            health.recordFailedAttempt(status: st, rawHex: "", at: attemptDate)
+                            channelHealth[param.id] = health
+                            appendTrace(OBDRequestTrace(parameterId: param.id, ecu: param.ecu, canRequestHeader: param.canRequestHeader, expectedResponseHeader: param.canResponseHeader, requestedCommandHex: param.requestHexCommand, timestamp: attemptDate, elapsedSec: elapsed, latencyMs: latencyMs, rawResponseText: raw, rawPayloadHex: "", status: st))
+                            samples.append(SamplePoint(parameterId: param.id, timestamp: attemptDate, elapsedSec: elapsed, value: nil, rawHex: "", requestedCommandHex: param.requestHexCommand, latencyMs: latencyMs, freshness: .missing(reasonIt: st.explanationIt), attemptStatus: st))
+                            continue
+                        }
+
+                        if msg.isTruncated {
+                            let reason = msg.errorReasonIt ?? "Risposta ISO-TP troncata"
+                            let st = ReadAttemptStatus.decodeFailed(reasonIt: reason)
+                            health.recordFailedAttempt(status: st, rawHex: msg.payloadHex, at: attemptDate)
+                            channelHealth[param.id] = health
+                            appendTrace(OBDRequestTrace(parameterId: param.id, ecu: param.ecu, canRequestHeader: param.canRequestHeader, expectedResponseHeader: param.canResponseHeader, actualResponseHeader: msg.canSourceHeader, requestedCommandHex: param.requestHexCommand, timestamp: attemptDate, elapsedSec: elapsed, latencyMs: latencyMs, rawResponseText: raw, rawPayloadHex: msg.payloadHex, status: st))
+                            samples.append(SamplePoint(parameterId: param.id, timestamp: attemptDate, elapsedSec: elapsed, value: nil, rawHex: msg.payloadHex, requestedCommandHex: param.requestHexCommand, sourceHeader: msg.canSourceHeader, latencyMs: latencyMs, freshness: .missing(reasonIt: st.explanationIt), attemptStatus: st))
+                            continue
+                        }
+
+                        if let errReason = msg.errorReasonIt, msg.payload.isEmpty {
+                            let st: ReadAttemptStatus = errReason.contains("NO DATA") ? .noData : .adapterError(detailIt: errReason)
+                            health.recordFailedAttempt(status: st, rawHex: "", at: attemptDate)
+                            channelHealth[param.id] = health
+                            appendTrace(OBDRequestTrace(parameterId: param.id, ecu: param.ecu, canRequestHeader: param.canRequestHeader, expectedResponseHeader: param.canResponseHeader, actualResponseHeader: msg.canSourceHeader, requestedCommandHex: param.requestHexCommand, timestamp: attemptDate, elapsedSec: elapsed, latencyMs: latencyMs, rawResponseText: raw, rawPayloadHex: "", status: st))
+                            samples.append(SamplePoint(parameterId: param.id, timestamp: attemptDate, elapsedSec: elapsed, value: nil, rawHex: "", requestedCommandHex: param.requestHexCommand, sourceHeader: msg.canSourceHeader, latencyMs: latencyMs, freshness: .missing(reasonIt: st.explanationIt), attemptStatus: st))
+                            continue
+                        }
+
+                        let effectiveSourceHeader = param.canResponseHeader.contains("*") ? nil : msg.canSourceHeader
+                        switch ParameterDecoder.decode(payload: msg.payload, definition: param, sourceHeader: effectiveSourceHeader) {
+                        case .valid(let val, let rawInt, let rawHex):
+                            health.recordValidSample(value: val, rawHex: rawHex, rawInt: rawInt, at: attemptDate, latencyMs: latencyMs)
+                            channelHealth[param.id] = health
+                            latestValuesCache[param.id] = val
+                            let sp = SamplePoint(
+                                parameterId: param.id,
+                                timestamp: attemptDate,
+                                elapsedSec: elapsed,
+                                value: val,
+                                rawHex: rawHex,
+                                rawInteger: rawInt,
+                                requestedCommandHex: param.requestHexCommand,
+                                sourceHeader: msg.canSourceHeader,
+                                latencyMs: latencyMs,
+                                freshness: .fresh,
+                                attemptStatus: .valid
+                            )
+                            lastValidSamples[param.id] = sp
+                            appendTrace(OBDRequestTrace(parameterId: param.id, ecu: param.ecu, canRequestHeader: param.canRequestHeader, expectedResponseHeader: param.canResponseHeader, actualResponseHeader: msg.canSourceHeader, requestedCommandHex: param.requestHexCommand, timestamp: attemptDate, elapsedSec: elapsed, latencyMs: latencyMs, rawResponseText: raw, rawPayloadHex: rawHex, rawInteger: rawInt, decodedValue: val, status: .valid))
+                            samples.append(sp)
+
+                        case .unexpectedECU(let expHdr, let actHdr, let rawHex):
+                            let st = ReadAttemptStatus.unexpectedECU(expectedHeader: expHdr, actualHeader: actHdr)
+                            health.recordFailedAttempt(status: st, rawHex: rawHex, at: attemptDate)
+                            channelHealth[param.id] = health
+                            appendTrace(OBDRequestTrace(parameterId: param.id, ecu: param.ecu, canRequestHeader: param.canRequestHeader, expectedResponseHeader: param.canResponseHeader, actualResponseHeader: actHdr, requestedCommandHex: param.requestHexCommand, timestamp: attemptDate, elapsedSec: elapsed, latencyMs: latencyMs, rawResponseText: raw, rawPayloadHex: rawHex, status: st))
+                            samples.append(SamplePoint(parameterId: param.id, timestamp: attemptDate, elapsedSec: elapsed, value: nil, rawHex: rawHex, requestedCommandHex: param.requestHexCommand, sourceHeader: actHdr, latencyMs: latencyMs, freshness: .missing(reasonIt: st.explanationIt), attemptStatus: st))
+
+                        case .unexpectedDID(let expPref, let actPref, let rawHex):
+                            // Verifica se la risposta appartiene in modo univoco a un altro parametro noto della medesima centralina (es. 62 18 A5 -> 2218A5)
+                            var routedParamId: String?
+                            if let echoedCmd = Self.inferEchoedRequestCommand(from: msg.payload) {
+                                let lookupKey = "\(msg.canSourceHeader.uppercased())|\(echoedCmd)"
+                                if let targets = paramsByHeaderAndCommand[lookupKey], !targets.isEmpty {
+                                    for targetDef in targets where msg.payload.count >= (targetDef.serviceHex == "22" ? 3 : 2) + targetDef.expectedByteCount {
+                                        if case .valid(let rVal, let rInt, let rHex) = ParameterDecoder.decode(payload: msg.payload, definition: targetDef, sourceHeader: msg.canSourceHeader) {
+                                            routedParamId = routedParamId ?? targetDef.id
+                                            var rHealth = channelHealth[targetDef.id] ?? ChannelHealth(parameterId: targetDef.id)
+                                            if rHealth.sessionStartDate == nil { rHealth.sessionStartDate = sessionStart }
+                                            rHealth.recordValidSample(value: rVal, rawHex: rHex, rawInt: rInt, at: attemptDate, latencyMs: latencyMs)
+                                            channelHealth[targetDef.id] = rHealth
+                                            latestValuesCache[targetDef.id] = rVal
+                                            let routedSample = SamplePoint(
+                                                parameterId: targetDef.id,
+                                                timestamp: attemptDate,
+                                                elapsedSec: elapsed,
+                                                value: rVal,
+                                                rawHex: rHex,
+                                                rawInteger: rInt,
+                                                requestedCommandHex: param.requestHexCommand,
+                                                sourceHeader: msg.canSourceHeader,
+                                                latencyMs: latencyMs,
+                                                freshness: .fresh,
+                                                attemptStatus: .valid,
+                                                attributedViaEchoedDID: true
+                                            )
+                                            lastValidSamples[targetDef.id] = routedSample
+                                            samples.append(routedSample)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Il parametro originariamente richiesto resta RIGOROSAMENTE INVARIATO in lastValidSamples/latestValuesCache
+                            let st = ReadAttemptStatus.unexpectedDID(expectedPrefix: expPref, actualPrefix: actPref, routedToParameterId: routedParamId)
+                            health.recordFailedAttempt(status: st, rawHex: rawHex, at: attemptDate)
+                            channelHealth[param.id] = health
+                            appendTrace(OBDRequestTrace(parameterId: param.id, ecu: param.ecu, canRequestHeader: param.canRequestHeader, expectedResponseHeader: param.canResponseHeader, actualResponseHeader: msg.canSourceHeader, requestedCommandHex: param.requestHexCommand, timestamp: attemptDate, elapsedSec: elapsed, latencyMs: latencyMs, rawResponseText: raw, rawPayloadHex: rawHex, status: st))
+                            samples.append(SamplePoint(parameterId: param.id, timestamp: attemptDate, elapsedSec: elapsed, value: nil, rawHex: rawHex, requestedCommandHex: param.requestHexCommand, sourceHeader: msg.canSourceHeader, latencyMs: latencyMs, freshness: .missing(reasonIt: st.explanationIt), attemptStatus: st))
+
+                        case .truncated(let exp, let act, let rawHex):
+                            let st = ReadAttemptStatus.decodeFailed(reasonIt: "Payload troncato (\(act)B ricevuti su \(exp)B richiesti)")
+                            health.recordFailedAttempt(status: st, rawHex: rawHex, at: attemptDate)
+                            channelHealth[param.id] = health
+                            appendTrace(OBDRequestTrace(parameterId: param.id, ecu: param.ecu, canRequestHeader: param.canRequestHeader, expectedResponseHeader: param.canResponseHeader, actualResponseHeader: msg.canSourceHeader, requestedCommandHex: param.requestHexCommand, timestamp: attemptDate, elapsedSec: elapsed, latencyMs: latencyMs, rawResponseText: raw, rawPayloadHex: rawHex, status: st))
+                            samples.append(SamplePoint(parameterId: param.id, timestamp: attemptDate, elapsedSec: elapsed, value: nil, rawHex: rawHex, requestedCommandHex: param.requestHexCommand, sourceHeader: msg.canSourceHeader, latencyMs: latencyMs, freshness: .missing(reasonIt: st.explanationIt), attemptStatus: st))
+
+                        case .negativeResponse(let sid, let nrcHex, let desc):
+                            let st = ReadAttemptStatus.negativeResponse(serviceHex: sid, nrcHex: nrcHex, descriptionIt: desc)
+                            health.recordFailedAttempt(status: st, rawHex: msg.payloadHex, at: attemptDate)
+                            channelHealth[param.id] = health
+                            appendTrace(OBDRequestTrace(parameterId: param.id, ecu: param.ecu, canRequestHeader: param.canRequestHeader, expectedResponseHeader: param.canResponseHeader, actualResponseHeader: msg.canSourceHeader, requestedCommandHex: param.requestHexCommand, timestamp: attemptDate, elapsedSec: elapsed, latencyMs: latencyMs, rawResponseText: raw, rawPayloadHex: msg.payloadHex, status: st))
+                            samples.append(SamplePoint(parameterId: param.id, timestamp: attemptDate, elapsedSec: elapsed, value: nil, rawHex: msg.payloadHex, requestedCommandHex: param.requestHexCommand, sourceHeader: msg.canSourceHeader, latencyMs: latencyMs, freshness: .missing(reasonIt: st.explanationIt), attemptStatus: st))
+
+                        case .sentinelUnavailable(let rawInt, let rawHex):
+                            let st = ReadAttemptStatus.decodeFailed(reasonIt: "Valore sentinella non disponibile (\(rawInt))")
+                            health.recordFailedAttempt(status: st, rawHex: rawHex, at: attemptDate)
+                            channelHealth[param.id] = health
+                            appendTrace(OBDRequestTrace(parameterId: param.id, ecu: param.ecu, canRequestHeader: param.canRequestHeader, expectedResponseHeader: param.canResponseHeader, actualResponseHeader: msg.canSourceHeader, requestedCommandHex: param.requestHexCommand, timestamp: attemptDate, elapsedSec: elapsed, latencyMs: latencyMs, rawResponseText: raw, rawPayloadHex: rawHex, rawInteger: rawInt, status: st))
+                            samples.append(SamplePoint(parameterId: param.id, timestamp: attemptDate, elapsedSec: elapsed, value: nil, rawHex: rawHex, rawInteger: rawInt, requestedCommandHex: param.requestHexCommand, sourceHeader: msg.canSourceHeader, latencyMs: latencyMs, freshness: .missing(reasonIt: st.explanationIt), attemptStatus: st))
+
+                        case .outOfRange(let val, let minV, let maxV, let rawHex):
+                            let st = ReadAttemptStatus.decodeFailed(reasonIt: String(format: "Fuori intervallo fisico (%.2f oltre %.0f..%.0f)", val, minV, maxV))
+                            health.recordFailedAttempt(status: st, rawHex: rawHex, at: attemptDate)
+                            channelHealth[param.id] = health
+                            appendTrace(OBDRequestTrace(parameterId: param.id, ecu: param.ecu, canRequestHeader: param.canRequestHeader, expectedResponseHeader: param.canResponseHeader, actualResponseHeader: msg.canSourceHeader, requestedCommandHex: param.requestHexCommand, timestamp: attemptDate, elapsedSec: elapsed, latencyMs: latencyMs, rawResponseText: raw, rawPayloadHex: rawHex, status: st))
+                            samples.append(SamplePoint(parameterId: param.id, timestamp: attemptDate, elapsedSec: elapsed, value: nil, rawHex: rawHex, requestedCommandHex: param.requestHexCommand, sourceHeader: msg.canSourceHeader, latencyMs: latencyMs, freshness: .missing(reasonIt: st.explanationIt), attemptStatus: st))
+                        }
+                    }
+                } catch {
+                    let errDate = Date()
+                    let latMs = errDate.timeIntervalSince(t0) * 1000.0
+                    let elapsed = max(0, errDate.timeIntervalSince(sessionStart))
+                    let st: ReadAttemptStatus
+                    if case TransportError.timeout(_, let sec) = error {
+                        await recordBusLatencyAndAdaptUnlocked(latencyMs: latMs, hadTimeoutOrNoData: true)
+                        st = .timeout(timeoutSec: sec)
+                    } else {
+                        st = .adapterError(detailIt: error.localizedDescription)
+                    }
+                    for param in group.members {
+                        var health = channelHealth[param.id] ?? ChannelHealth(parameterId: param.id)
+                        if health.sessionStartDate == nil { health.sessionStartDate = sessionStart }
+                        health.totalRequests += 1
+                        health.activeChannelCount = activeCount
+                        health.recordFailedAttempt(status: st, rawHex: "", at: errDate)
+                        channelHealth[param.id] = health
+                        appendTrace(OBDRequestTrace(parameterId: param.id, ecu: param.ecu, canRequestHeader: param.canRequestHeader, expectedResponseHeader: param.canResponseHeader, requestedCommandHex: param.requestHexCommand, timestamp: errDate, elapsedSec: elapsed, latencyMs: latMs, rawResponseText: "", rawPayloadHex: "", status: st))
+                        samples.append(SamplePoint(parameterId: param.id, timestamp: errDate, elapsedSec: elapsed, value: nil, rawHex: "", requestedCommandHex: param.requestHexCommand, latencyMs: latMs, freshness: .missing(reasonIt: st.explanationIt), attemptStatus: st))
+                    }
+                }
+            }
+
+            // Calcolo canali derivati a costo zero sul bus CAN
+            for calcParam in calculatedParams {
                 let now = Date()
-                health.validResponses += 1
-                health.lastSampleDate = now
-                health.lastErrorIt = nil
-                channelHealth[calcParam.id] = health
-                latestValuesCache[calcParam.id] = computed
-                samples.append(SamplePoint(parameterId: calcParam.id, timestamp: now, elapsedSec: now.timeIntervalSince(sessionStart), value: computed, rawHex: "CALC", latencyMs: 0, freshness: .fresh))
-            } else {
-                health.droppedSamples += 1
-                health.lastErrorIt = "In attesa dei canali sorgente"
-                channelHealth[calcParam.id] = health
+                let elapsed = max(0, now.timeIntervalSince(sessionStart))
+                var health = channelHealth[calcParam.id] ?? ChannelHealth(parameterId: calcParam.id)
+                if health.sessionStartDate == nil { health.sessionStartDate = sessionStart }
+                health.totalRequests += 1
+                health.activeChannelCount = activeCount
+                if let computed = AppCalculatedEvaluator.evaluate(definitionId: calcParam.id, valuesByParamId: latestValuesCache) {
+                    health.recordValidSample(value: computed, rawHex: "CALC", rawInt: nil, at: now, latencyMs: 0)
+                    channelHealth[calcParam.id] = health
+                    latestValuesCache[calcParam.id] = computed
+                    let sp = SamplePoint(parameterId: calcParam.id, timestamp: now, elapsedSec: elapsed, value: computed, rawHex: "CALC", requestedCommandHex: "CALC", latencyMs: 0, freshness: .fresh, attemptStatus: .valid)
+                    lastValidSamples[calcParam.id] = sp
+                    samples.append(sp)
+                } else {
+                    let st = ReadAttemptStatus.decodeFailed(reasonIt: "In attesa dei canali sorgente validi")
+                    health.recordFailedAttempt(status: st, rawHex: "", at: now)
+                    channelHealth[calcParam.id] = health
+                }
             }
-        }
 
         return samples
     }
 
-    /// Invia un comando UDS/OBD esadecimale arbitrario impostando gli header CAN 29-bit target e riassemblando i frame ISO-TP.
+    public static func inferEchoedRequestCommand(from payload: [UInt8]) -> String? {
+        if payload.count >= 3 && payload[0] == 0x62 {
+            return String(format: "22%02X%02X", payload[1], payload[2])
+        }
+        if payload.count >= 2 && payload[0] == 0x41 {
+            return String(format: "01%02X", payload[1])
+        }
+        return nil
+    }
+
     public func sendRawUDS(
         requestHeader: String,
         responseHeader: String?,
         hexCommand: String,
         timeoutSec: TimeInterval = 2.0
     ) async throws -> [ReassembledISOTPMessage] {
-        try await setTargetHeaders(requestHeader: requestHeader, responseHeader: responseHeader)
+        await acquireBusLock()
+        defer { releaseBusLock() }
+        try await setTargetHeadersUnlocked(requestHeader: requestHeader, responseHeader: responseHeader)
         let raw = try await transport.sendCommand(hexCommand, timeoutSec: timeoutSec)
         return ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: responseHeader ?? "18DAF110")
     }
 
-    private func recordBusLatencyAndAdapt(latencyMs: Double, hadTimeoutOrNoData: Bool) async {
+    private func recordBusLatencyAndAdaptUnlocked(latencyMs: Double, hadTimeoutOrNoData: Bool) async {
         recentBusLatenciesMs.append(latencyMs)
         if recentBusLatenciesMs.count > 30 { recentBusLatenciesMs.removeFirst() }
         ewmaLatencyMs = ewmaLatencyMs == 0 ? latencyMs : (0.7 * ewmaLatencyMs + 0.3 * latencyMs)
@@ -697,7 +964,6 @@ public actor ELM327SessionDriver {
             consecutiveSlowOrTimeoutCount = max(0, consecutiveSlowOrTimeoutCount - 1)
         }
 
-        // Dopo almeno 2 campioni lenti (> 200 ms) o timeout/NO DATA su profilo autoAdaptive, esegue escalation automatica del bus CAN
         if (consecutiveSlowOrTimeoutCount >= 2 || ewmaLatencyMs > 200.0) && currentATSTMs < 600 {
             isSlowBusDetected = true
             slowBusEscalations += 1
@@ -723,7 +989,7 @@ public actor ELM327SessionDriver {
         }
     }
 
-    private func setTargetHeaders(requestHeader: String, responseHeader: String?) async throws {
+    private func setTargetHeadersUnlocked(requestHeader: String, responseHeader: String?) async throws {
         if currentHeader != requestHeader {
             let clean6 = requestHeader.count == 8 ? String(requestHeader.dropFirst(2)) : requestHeader
             if requestHeader.count == 8 {
@@ -739,7 +1005,8 @@ public actor ELM327SessionDriver {
         let desiredCRA = responseHeader ?? ""
         if currentCRA != desiredCRA {
             if desiredCRA.isEmpty {
-                _ = try await transport.sendCommand("ATCR", timeoutSec: 1.5)
+                // `ATAR` è il comando standard ELM327 per ripristinare Automatic Receive (e rimuovere un precedente filtro ATCRA)
+                _ = try await transport.sendCommand("ATAR", timeoutSec: 1.5)
             } else {
                 _ = try await transport.sendCommand("ATCRA \(desiredCRA)", timeoutSec: 1.5)
             }
@@ -748,10 +1015,8 @@ public actor ELM327SessionDriver {
     }
 
     private static func parseVoltageString(_ s: String) -> Double? {
-        let filtered = s.uppercased()
-            .replacingOccurrences(of: "V", with: "")
-            .replacingOccurrences(of: ">", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = s.filter { ("0"..."9").contains($0) || $0 == "." || $0 == "," }
+            .replacingOccurrences(of: ",", with: ".")
         return Double(filtered)
     }
 }

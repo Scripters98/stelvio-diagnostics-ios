@@ -3,8 +3,9 @@ import SwiftUI
 import StelvioDiagCore
 
 enum TelemetryPreset: String, CaseIterable, Identifiable {
+    case dpfFocused = "Profilo DPF Dedicato"
     case defaultStelvio = "Preferiti Stelvio"
-    case dpfRegen = "DPF & Rigenerazione"
+    case dpfRegen = "DPF & Rigenerazione (Completo)"
     case turboAir = "Turbo, MAP & Aria"
     case injection5Stage = "Iniezione 5 Stadi & Rail"
     case oilThermal = "Olio, Termico & Candelette"
@@ -14,6 +15,14 @@ enum TelemetryPreset: String, CaseIterable, Identifiable {
 
     var parameterIds: Set<String> {
         switch self {
+        case .dpfFocused:
+            return [
+                "ecm_dpf_diff_pressure", "ecm_rpm", "ecm_dpf_temp_up", "ecm_dpf_temp_down",
+                "ecm_dpf_soot_grams", "ecm_dpf_clogging_pct", "ecm_dpf_regen_progress",
+                "ecm_fuel_after", "ecm_dpf_interrupted_regens", "ecm_dpf_total_regens",
+                "ecm_dpf_km_since_regen", "ecm_dpf_flow_res_regens", "ecm_dpf_mean_distance",
+                "ecm_dpf_mean_duration", "ecm_dpf_km_replacement", "ecm_coolant_temp"
+            ]
         case .defaultStelvio:
             return [
                 "ecm_rpm", "ecm_coolant_temp", "ecm_voltage_internal",
@@ -86,7 +95,11 @@ final class AppViewModel: ObservableObject {
     @Published var flightRecorder: ECUFlightRecorderSnapshot?
     @Published var imaDraftInput: String = ""
     @Published var imaValidationOutcomeIt: String?
+    /// Campioni per la dashboard: mantiene sempre l'ultimo valore VALIDATO per ciascun parametro (non sovrascritto da timeout o DID errati), oppure l'ultimo tentativo fallito se non c'è mai stata una lettura valida.
     @Published var latestSamples: [String: SamplePoint] = [:]
+    @Published var lastValidSamples: [String: SamplePoint] = [:]
+    @Published var lastAttemptSamples: [String: SamplePoint] = [:]
+    @Published var recentRequestTraces: [OBDRequestTrace] = []
     @Published var sampleHistory: [SamplePoint] = []
     @Published var channelHealth: [String: ChannelHealth] = [:]
 
@@ -133,6 +146,12 @@ final class AppViewModel: ObservableObject {
     @Published var dpfRegenSnapshot: DPFRegenSnapshot = DPFRegenSnapshot()
     @Published var thermalCooldown: ThermalCooldownStatus = ThermalShutdownAdvisor.evaluate(values: [:], isRegenerating: false)
     @Published var healthReport: VehicleHealthReport?
+    @Published var calibrationVerification: CalibrationVerificationReport = CalibrationIdentityResolver.resolve(selectedVariantId: "stelvio-949-22jtdm-210-e6b-g142", ecuIdentities: [])
+    @Published var koeoDPFZero: KOEODPFZeroCalibration?
+    @Published var koeoCalibrationStatusIt: String?
+    @Published var isRecordingKOEOZero: Bool = false
+    @Published var pairedComparisons: [PairedSignalComparison] = []
+    @Published var structuredRegenEvents: [DPFRegenNotificationEvent] = []
     @Published var busTimingProfile: OBDBusTimingProfile = .autoAdaptive
     @Published var busTimingSnapshot: OBDBusTimingSnapshot?
     @Published var enableRegenNotifications: Bool = true
@@ -167,13 +186,47 @@ final class AppViewModel: ObservableObject {
         self.makeBLETransport = makeBLETransport
         self.preferences = preferences
         if let stored = preferences.stringArray(forKey: "telemetrySelection") { selectedParameterIds = Set(stored) }
+        if let zeroData = preferences.data(forKey: "koeoDPFZeroCalibration"),
+           let decodedZero = try? JSONDecoder().decode(KOEODPFZeroCalibration.self, from: zeroData) {
+            koeoDPFZero = decodedZero
+        }
         loadCatalogAndSessions()
+        refreshCalibrationVerification()
         evaluateGovernance()
         IOSRegenNotificationManager.shared.setKeepScreenAwake(keepScreenAwake)
     }
 
     func applyPreset(_ preset: TelemetryPreset) {
         setParameterSelection(preset.parameterIds)
+        if preset == .dpfFocused {
+            pollingScheduleMode = .dpfDedicated
+        }
+    }
+
+    func refreshCalibrationVerification() {
+        let ecmIds = stack.ecuStates.compactMap(\.identity)
+        calibrationVerification = CalibrationIdentityResolver.resolve(
+            selectedVariantId: activeReplayTemplate?.vehicleProfile.variantId ?? selectedVariantId,
+            ecuIdentities: ecmIds,
+            flightRecorder: flightRecorder,
+            fileInspection: ecuFileInspection
+        )
+    }
+
+    private func ingestBatchSamples(_ batch: [SamplePoint], recordToHistory: Bool) {
+        for s in batch {
+            lastAttemptSamples[s.parameterId] = s
+            if s.value != nil {
+                lastValidSamples[s.parameterId] = s
+                latestSamples[s.parameterId] = s
+            } else if lastValidSamples[s.parameterId] == nil {
+                latestSamples[s.parameterId] = s
+            }
+            if recordToHistory {
+                sampleHistory.append(s)
+            }
+        }
+        pairedComparisons = PairedSignalEvaluator.evaluateAll(samplesByParamId: lastValidSamples)
     }
 
     var selectedParameters: [ParameterDefinition] {
@@ -240,7 +293,14 @@ final class AppViewModel: ObservableObject {
                         gattReport = report
                         prepareSession(transport: transport, replay: nil)
                     }
-                case .failed, .disconnected, .reconnecting:
+                case .failed(let reason):
+                    notifyRegenMonitorOfDisconnect(reason: reason)
+                    invalidateDriver()
+                case .disconnected:
+                    notifyRegenMonitorOfDisconnect(reason: "Collegamento BLE chiuso")
+                    invalidateDriver()
+                case .reconnecting(_, let reason):
+                    notifyRegenMonitorOfDisconnect(reason: "Riconnessione BLE: \(reason)")
                     invalidateDriver()
                 default:
                     break
@@ -271,11 +331,27 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    private func notifyRegenMonitorOfDisconnect(reason: String) {
+        let res = dpfRegenMonitor.handleConnectionInterruption(reasonIt: reason, at: Date())
+        dpfRegenSnapshot = res.snapshot
+        if let ev = res.event {
+            structuredRegenEvents.append(ev)
+            regenEventsLog.append(ev.formattedExportSummaryIt)
+            if isRecording {
+                addMarker(label: ev.titleIt)
+            }
+        }
+    }
+
     private func beginSession() {
         invalidateDriver()
         activeReplayTemplate = nil
         gattReport = nil
         latestSamples = [:]
+        lastValidSamples = [:]
+        lastAttemptSamples = [:]
+        recentRequestTraces = []
+        pairedComparisons = []
         saveStatus = nil
         sampleHistory = []
         sessionMarkers = []
@@ -287,11 +363,14 @@ final class AppViewModel: ObservableObject {
         busTimingSnapshot = nil
         activeSymptomAnalyses = []
         healthReport = nil
+        koeoCalibrationStatusIt = nil
         dpfRegenMonitor.reset()
         dpfRegenSnapshot = DPFRegenSnapshot()
         thermalCooldown = ThermalShutdownAdvisor.evaluate(values: [:], isRegenerating: false)
         regenEventsLog = []
+        structuredRegenEvents = []
         sessionStartDate = Date()
+        refreshCalibrationVerification()
         evaluateGovernance()
     }
 
@@ -397,6 +476,7 @@ final class AppViewModel: ObservableObject {
                 }
                 try Task.checkCancellation()
                 await refreshDeepECUData(driver: drv)
+                refreshCalibrationVerification()
                 let timing = await drv.currentBusTimingSnapshot(activeChannelCount: selectedParameterIds.count)
                 try Task.checkCancellation()
                 busTimingSnapshot = timing
@@ -490,17 +570,21 @@ final class AppViewModel: ObservableObject {
         for idx in 0..<template.frames.count {
             replayProgressIndex = idx
             await replay.setFrameIndex(idx)
-            let samples = await driver.pollParameters(paramsToRead, sessionStart: sessionStartDate, totalChannelCount: paramsToRead.count)
+            let samples = await driver.pollParameters(
+                paramsToRead,
+                sessionStart: sessionStartDate,
+                totalChannelCount: paramsToRead.count,
+                allCatalogParameters: catalog.parameters
+            )
             guard !Task.isCancelled else { return }
-            for s in samples {
-                latestSamples[s.parameterId] = s
-                sampleHistory.append(s)
-            }
+            ingestBatchSamples(samples, recordToHistory: true)
             updateDPFRegenAndThermalState(at: Date().addingTimeInterval(template.frames[idx].timestampOffsetSec), addMarkerOnTransition: false)
         }
         let health = await driver.channelHealth
+        let traces = await driver.recentRequestTraces
         guard !Task.isCancelled else { return }
         channelHealth = health
+        recentRequestTraces = traces
     }
 
     func disconnect() {
@@ -547,20 +631,24 @@ final class AppViewModel: ObservableObject {
                     totalChannelCount: selected.count,
                     cycleIndex: pollCycleIndex,
                     scheduleMode: pollingScheduleMode,
-                    useFrameCountOptimization: useFrameCountOptimization
+                    useFrameCountOptimization: useFrameCountOptimization,
+                    allCatalogParameters: catalog?.parameters ?? []
                 )
                 guard !Task.isCancelled else { return }
                 pollCycleIndex += 1
-                for s in batch {
-                    latestSamples[s.parameterId] = s
-                    if isRecording {
-                        sampleHistory.append(s)
-                    }
-                }
+                ingestBatchSamples(batch, recordToHistory: isRecording)
                 channelHealth = await driver.channelHealth
+                recentRequestTraces = await driver.recentRequestTraces
                 busTimingSnapshot = await driver.currentBusTimingSnapshot(activeChannelCount: selected.count)
                 clockTick = Date()
-                updateDPFRegenAndThermalState(at: clockTick, addMarkerOnTransition: isRecording)
+                if batch.contains(where: {
+                    if case .adapterError(let msg) = $0.attemptStatus { return msg.localizedCaseInsensitiveContains("interrotta") || msg.localizedCaseInsensitiveContains("non connesso") }
+                    return false
+                }) {
+                    notifyRegenMonitorOfDisconnect(reason: "Trasferimento OBD interrotto durante il polling")
+                } else {
+                    updateDPFRegenAndThermalState(at: clockTick, addMarkerOnTransition: isRecording)
+                }
                 runSymptomAnalysis()
                 try? await Task.sleep(nanoseconds: 120_000_000)
             }
@@ -592,7 +680,54 @@ final class AppViewModel: ObservableObject {
         sessionMarkers.append(ReplayMarker(timestampOffsetSec: max(0, offset), label: trimmed))
     }
 
+    /// Avvia la fase guidata a quadro acceso e motore spento (KOEO) per registrare lo zero del ΔP DPF (`22 18 E2`) e salvare l'offset.
+    func recordGuidedKOEODPFZero() {
+        guard let driver, sessionReady, !isRecordingKOEOZero,
+              let params = catalog?.parameters,
+              let dpDef = params.first(where: { $0.id == "ecm_dpf_diff_pressure" }),
+              let rpmDef = params.first(where: { $0.id == "ecm_rpm" }) else {
+            koeoCalibrationStatusIt = "Connetti prima l'adattatore a quadro acceso (MAR) e motore spento."
+            return
+        }
+        let wasPolling = isPolling
+        if wasPolling { stopPolling() }
+        isRecordingKOEOZero = true
+        koeoCalibrationStatusIt = "Verifica motore spento (221000) e lettura 3 campioni di 2218E2…"
+        Task {
+            let outcome = await driver.recordGuidedKOEODPFZero(
+                dpDefinition: dpDef,
+                rpmDefinition: rpmDef,
+                sampleCount: 3,
+                sessionStart: sessionStartDate
+            )
+            self.channelHealth = await driver.channelHealth
+            self.recentRequestTraces = await driver.recentRequestTraces
+            if let dpValid = await driver.lastValidSamples["ecm_dpf_diff_pressure"] {
+                self.ingestBatchSamples([dpValid], recordToHistory: isRecording)
+            }
+            switch outcome {
+            case .recorded(let cal):
+                self.koeoDPFZero = cal
+                if let encoded = try? JSONEncoder().encode(cal) {
+                    self.preferences.set(encoded, forKey: "koeoDPFZeroCalibration")
+                }
+                self.koeoCalibrationStatusIt = String(
+                    format: "Zero ΔP KOEO registrato: %+.1f mbar (%d letture · grezzo %@)",
+                    cal.offsetMbar,
+                    cal.sampleCount,
+                    cal.rawHexSamples.first ?? "-"
+                )
+            case .blocked(let reason):
+                self.koeoCalibrationStatusIt = reason
+            }
+            self.isRecordingKOEOZero = false
+            self.runSymptomAnalysis()
+            if wasPolling { self.startPolling() }
+        }
+    }
+
     func buildCurrentRecordedSessionSnapshot() -> RecordedSession {
+        refreshCalibrationVerification()
         let ecmIdentity = stack.ecuStates.compactMap(\.identity)
         let title = activeReplayTemplate != nil
             ? (activeReplayTemplate?.titleIt ?? "Sessione Replay Esempio")
@@ -613,7 +748,11 @@ final class AppViewModel: ObservableObject {
             imaRecords: imaRecords,
             flightRecorder: flightRecorder,
             regenEventsLog: regenEventsLog,
-            healthReport: healthReport
+            regenEvents: structuredRegenEvents,
+            healthReport: healthReport,
+            calibrationVerification: calibrationVerification,
+            koeoDPFZero: koeoDPFZero,
+            pairedComparisons: pairedComparisons
         )
     }
 
@@ -631,8 +770,9 @@ final class AppViewModel: ObservableObject {
     }
 
     func runSymptomAnalysis() {
+        refreshCalibrationVerification()
         var latestMap: [String: Double] = [:]
-        for (id, sample) in latestSamples {
+        for (id, sample) in lastValidSamples {
             if let val = sample.value {
                 latestMap[id] = val
             }
@@ -643,25 +783,31 @@ final class AppViewModel: ObservableObject {
                 koeoMap[sample.parameterId] = val
             }
         }
+        pairedComparisons = PairedSignalEvaluator.evaluateAll(samplesByParamId: lastValidSamples)
         activeSymptomAnalyses = SymptomDiagnosticEngine.analyze(
             variantId: activeReplayTemplate?.vehicleProfile.variantId ?? selectedVariantId,
+            verifiedCalibrationVariantId: calibrationVerification.verifiedVariantId,
             dtcs: dtcs,
             latestValues: latestMap,
             koeoValues: koeoMap,
+            pairedComparisons: pairedComparisons,
+            koeoZero: koeoDPFZero,
             symptomFocus: selectedSymptomFocus
         )
         healthReport = VehicleHealthEvaluator.evaluate(
             latestValues: latestMap,
             koeoValues: koeoMap,
             dtcs: dtcs,
-            ecuStates: stack.ecuStates
+            ecuStates: stack.ecuStates,
+            pairedComparisons: pairedComparisons,
+            koeoZero: koeoDPFZero
         )
         thermalCooldown = ThermalShutdownAdvisor.evaluate(values: latestMap, isRegenerating: dpfRegenSnapshot.isRegenerating)
     }
 
     private func updateDPFRegenAndThermalState(at date: Date, addMarkerOnTransition: Bool) {
         var latestMap: [String: Double] = [:]
-        for (id, sample) in latestSamples {
+        for (id, sample) in lastValidSamples {
             if let val = sample.value { latestMap[id] = val }
         }
         let res = dpfRegenMonitor.update(values: latestMap, at: date)
@@ -669,12 +815,12 @@ final class AppViewModel: ObservableObject {
         self.thermalCooldown = ThermalShutdownAdvisor.evaluate(values: latestMap, isRegenerating: res.snapshot.isRegenerating)
 
         if let ev = res.event {
-            let logLine = "\(ev.titleIt): \(ev.bodyIt)"
-            regenEventsLog.append(logLine)
+            structuredRegenEvents.append(ev)
+            regenEventsLog.append(ev.formattedExportSummaryIt)
             if addMarkerOnTransition {
                 addMarker(label: ev.titleIt)
             }
-            if enableRegenNotifications && !stack.isReplayMode {
+            if enableRegenNotifications && !stack.isReplayMode && (ev.kind == .active || ev.kind == .completed || ev.kind == .interrupted) {
                 IOSRegenNotificationManager.shared.postRegenNotification(ev, speakVoice: enableVoiceRegenAlerts)
             }
         }
@@ -874,6 +1020,7 @@ final class AppViewModel: ObservableObject {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             ecuFileInspection = try ECUFileInspector.inspect(fileURL: url, catalogVariants: variants)
+            refreshCalibrationVerification()
         } catch {
             lastProtectedOperationOutcomeIt = "Errore ispezione file ECU: \(error.localizedDescription)"
         }

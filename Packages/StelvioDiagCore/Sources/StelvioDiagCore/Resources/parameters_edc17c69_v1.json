@@ -1095,29 +1095,29 @@
       "byteOffset": 0,
       "lengthBytes": 2,
       "endianness": "big",
-      "isSigned": true,
+      "isSigned": false,
       "scale": 1.0,
-      "offset": 0.0,
+      "offset": -32768.0,
       "unit": "mbar",
-      "minValid": -50.0,
-      "maxValid": 950.0,
+      "minValid": -100.0,
+      "maxValid": 1200.0,
       "invalidRawSentinels": [
-        32767
+        65535
       ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
-      "independentPhysicalCheckIt": "Manometro differenziale esterno su tubicino monte/valle DPF e ispezione fisica condensa/screpolature nei tubi vicino alla turbina.",
+      "independentPhysicalCheckIt": "Confrontare il valore grezzo (es. 0x8000 = 0 mbar, 0x8004 = +4 mbar) con Launch X431 a quadro acceso/motore spento (KOEO) e verificare con manometro differenziale esterno su tubicino monte/valle DPF.",
       "applicableVariants": [
         "stelvio-949-22jtdm-210-e6b-g141",
         "stelvio-949-22jtdm-210-e6b-g142"
       ],
       "sourceReference": {
-        "sourceName": "Tabella UDS $22 EDC17C69 (len=2B) + Exh_pTransfPPFltDiff_CUR",
-        "sectionOrPage": "DID 0x18E2 Int16 mbar (compatibile con B per 0..127 mbar)",
+        "sourceName": "Tabella UDS $22 EDC17C69 (desc 0x00CF0002 len=2B) + Log reale Stelvio 949 (772B5C88)",
+        "sectionOrPage": "DID 0x18E2 UInt16 offset -32768 (0x8000=0 mbar; 0x8003..0x8014=+3..+20 mbar su vettura)",
         "version": "10SW043727",
         "date": "2026-11-27",
         "applicability": "Stelvio 2.2 JTDm EDC17C69",
-        "testResult": "Verificato lunghezza 2B in tabella binaria + replay"
+        "testResult": "Verificato su log reale Stelvio 949 (62 18 E2 80 03..80 14); da confrontare punto-punto con Launch X431 a KOEO e sotto carico"
       }
     },
     {
@@ -1496,8 +1496,8 @@
     },
     {
       "id": "ecm_oil_degradation",
-      "nameIt": "Degrado olio motore",
-      "shortNameIt": "Degr. Olio",
+      "nameIt": "Qualità / vita residua olio motore (223813)",
+      "shortNameIt": "Qualità Olio",
       "categoryIt": "Olio & Lubrificazione",
       "ecu": "ECM",
       "canRequestHeader": "18DA10F1",

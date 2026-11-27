@@ -83,8 +83,92 @@ public enum PollingPriorityTier: String, Codable, Sendable {
 
 /// Strategia di polling selezionabile in tempo reale dall'utente.
 public enum PollingScheduleMode: String, Codable, Sendable, CaseIterable {
+    case dpfDedicated = "Dedicato DPF (ΔP + Termico + Rigen.)"
     case priorityOptimized = "Turbo Priorità (AlfaOBD)"
     case uniformEveryCycle = "Uniforme (Tutti i canali)"
+}
+
+/// Riscontro tra il profilo veicolo scelto dall'operatore e l'identità software effettivamente letta dalla ECU.
+public struct CalibrationVerificationReport: Codable, Sendable, Equatable {
+    public let selectedProfileVariantId: String
+    public let readECUSoftwareNumber: String?
+    public let readFlashSoftwareNumber: String?
+    public let verifiedVariantId: String?
+    public let isIdentityVerified: Bool
+    public let statusSummaryIt: String
+
+    public init(
+        selectedProfileVariantId: String,
+        readECUSoftwareNumber: String?,
+        readFlashSoftwareNumber: String? = nil,
+        verifiedVariantId: String?,
+        isIdentityVerified: Bool,
+        statusSummaryIt: String
+    ) {
+        self.selectedProfileVariantId = selectedProfileVariantId
+        self.readECUSoftwareNumber = readECUSoftwareNumber
+        self.readFlashSoftwareNumber = readFlashSoftwareNumber
+        self.verifiedVariantId = verifiedVariantId
+        self.isIdentityVerified = isIdentityVerified
+        self.statusSummaryIt = statusSummaryIt
+    }
+}
+
+public enum CalibrationIdentityResolver {
+    public static func resolve(
+        selectedVariantId: String,
+        ecuIdentities: [ECUIdentity],
+        flightRecorder: ECUFlightRecorderSnapshot? = nil,
+        fileInspection: ECUFileInspectionReport? = nil
+    ) -> CalibrationVerificationReport {
+        let ecmSw = ecuIdentities.first(where: { $0.ecu == "ECM" })?.swNumber?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? flightRecorder?.activeSoftwareNumber?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let flashSw = flightRecorder?.flashSoftwareNumber?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? fileInspection?.detectedSoftwareIds.first
+
+        let candidates = [ecmSw, flashSw].compactMap { $0 }.filter { !$0.isEmpty }
+        var matchedVariant: String?
+        if candidates.contains(where: { $0.contains("10SW043727") }) {
+            matchedVariant = "stelvio-949-22jtdm-210-e6b-g142"
+        } else if candidates.contains(where: { $0.contains("10SW021276") }) {
+            matchedVariant = "stelvio-949-22jtdm-210-e6b-g141"
+        }
+
+        guard let readSw = ecmSw, !readSw.isEmpty else {
+            return CalibrationVerificationReport(
+                selectedProfileVariantId: selectedVariantId,
+                readECUSoftwareNumber: nil,
+                readFlashSoftwareNumber: flashSw,
+                verifiedVariantId: nil,
+                isIdentityVerified: false,
+                statusSummaryIt: "Profilo selezionato: \(selectedVariantId) · Identità SW ECU: Non ancora letta (usate soglie generiche 2.2 JTDm)"
+            )
+        }
+
+        if let matchedVariant {
+            let aligned = matchedVariant == selectedVariantId
+            let summary = aligned
+                ? "Profilo selezionato: \(selectedVariantId) · Identità SW ECU letta: \(readSw) (calibrazione verificata)"
+                : "Profilo selezionato: \(selectedVariantId) · Identità SW ECU letta: \(readSw) → regole applicate per calibrazione verificata \(matchedVariant)"
+            return CalibrationVerificationReport(
+                selectedProfileVariantId: selectedVariantId,
+                readECUSoftwareNumber: readSw,
+                readFlashSoftwareNumber: flashSw,
+                verifiedVariantId: matchedVariant,
+                isIdentityVerified: true,
+                statusSummaryIt: summary
+            )
+        }
+
+        return CalibrationVerificationReport(
+            selectedProfileVariantId: selectedVariantId,
+            readECUSoftwareNumber: readSw,
+            readFlashSoftwareNumber: flashSw,
+            verifiedVariantId: nil,
+            isIdentityVerified: false,
+            statusSummaryIt: "Profilo selezionato: \(selectedVariantId) · Identità SW ECU letta: \(readSw) (non mappata a calibrazione verificata)"
+        )
+    }
 }
 
 public struct SourceReference: Codable, Sendable, Equatable {
@@ -252,14 +336,31 @@ public enum DecodingOutcome: Sendable, Equatable {
     case valid(value: Double, rawInt: Int, rawHex: String)
     case truncated(expectedBytes: Int, actualBytes: Int, rawHex: String)
     case negativeResponse(serviceHex: String, nrcHex: String, descriptionIt: String)
+    case unexpectedECU(expectedHeader: String, actualHeader: String, rawHex: String)
+    case unexpectedDID(expectedPrefix: String, actualPrefix: String, rawHex: String)
     case sentinelUnavailable(rawInt: Int, rawHex: String)
     case outOfRange(value: Double, minValid: Double, maxValid: Double, rawHex: String)
 }
 
 public enum ParameterDecoder {
-    /// Decodifica una risposta UDS ($62 DID ... / $41 PID ...) secondo la definizione del catalogo.
-    public static func decode(payload: [UInt8], definition: ParameterDefinition) -> DecodingOutcome {
+    /// Decodifica una risposta UDS ($62 DID ... / $41 PID ...) verificando rigorosamente centralina, servizio e DID/PID eco.
+    public static func decode(
+        payload: [UInt8],
+        definition: ParameterDefinition,
+        sourceHeader: String? = nil
+    ) -> DecodingOutcome {
         let hexString = payload.map { String(format: "%02X", $0) }.joined(separator: " ")
+
+        if let src = sourceHeader?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+           !src.isEmpty,
+           !definition.canResponseHeader.contains("*"),
+           src != definition.canResponseHeader.uppercased() {
+            return .unexpectedECU(
+                expectedHeader: definition.canResponseHeader.uppercased(),
+                actualHeader: src,
+                rawHex: hexString
+            )
+        }
 
         if payload.count >= 3, payload[0] == 0x7F {
             let sid = String(format: "%02X", payload[1])
@@ -272,17 +373,43 @@ public enum ParameterDecoder {
             )
         }
 
+        let upperSvc = definition.serviceHex.uppercased()
+        let didClean = definition.didOrPidHex.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         let headerLength: Int
-        if definition.serviceHex.uppercased() == "22" {
+
+        if upperSvc == "22" {
             let expectedSid: UInt8 = 0x62
-            guard payload.count >= 3, payload[0] == expectedSid else {
+            let expHi = didClean.count >= 2 ? UInt8(didClean.prefix(2), radix: 16) : nil
+            let expLo = didClean.count >= 4 ? UInt8(didClean.dropFirst(2).prefix(2), radix: 16) : nil
+            let expPrefix = String(format: "62 %02X %02X", expHi ?? 0, expLo ?? 0)
+
+            guard payload.count >= 3 else {
                 return .truncated(expectedBytes: 3 + definition.byteOffset + definition.lengthBytes, actualBytes: payload.count, rawHex: hexString)
             }
+            guard payload[0] == expectedSid else {
+                let actPrefix = payload.prefix(min(3, payload.count)).map { String(format: "%02X", $0) }.joined(separator: " ")
+                return .unexpectedDID(expectedPrefix: expPrefix, actualPrefix: actPrefix, rawHex: hexString)
+            }
+            if let expHi, let expLo, (payload[1] != expHi || payload[2] != expLo) {
+                let actPrefix = String(format: "62 %02X %02X", payload[1], payload[2])
+                return .unexpectedDID(expectedPrefix: expPrefix, actualPrefix: actPrefix, rawHex: hexString)
+            }
             headerLength = 3
-        } else if definition.serviceHex.uppercased() == "01" {
+        } else if upperSvc == "01" {
             let expectedSid: UInt8 = 0x41
-            guard payload.count >= 2, payload[0] == expectedSid else {
+            let expPid = UInt8(didClean.prefix(2), radix: 16)
+            let expPrefix = String(format: "41 %02X", expPid ?? 0)
+
+            guard payload.count >= 2 else {
                 return .truncated(expectedBytes: 2 + definition.byteOffset + definition.lengthBytes, actualBytes: payload.count, rawHex: hexString)
+            }
+            guard payload[0] == expectedSid else {
+                let actPrefix = payload.prefix(min(2, payload.count)).map { String(format: "%02X", $0) }.joined(separator: " ")
+                return .unexpectedDID(expectedPrefix: expPrefix, actualPrefix: actPrefix, rawHex: hexString)
+            }
+            if let expPid, payload[1] != expPid {
+                let actPrefix = String(format: "41 %02X", payload[1])
+                return .unexpectedDID(expectedPrefix: expPrefix, actualPrefix: actPrefix, rawHex: hexString)
             }
             headerLength = 2
         } else {
@@ -292,7 +419,6 @@ public enum ParameterDecoder {
         let dataBytes = Array(payload.dropFirst(headerLength))
         let requiredSliceEnd = definition.byteOffset + definition.lengthBytes
 
-        // Tolleriamo eventuale risposta ridotta per DID 18E2 (se l'adattatore o una variante restituisce 1 byte al posto di 2 ma almeno i byte richiesti ci sono).
         guard dataBytes.count >= requiredSliceEnd else {
             return .truncated(expectedBytes: requiredSliceEnd, actualBytes: dataBytes.count, rawHex: hexString)
         }

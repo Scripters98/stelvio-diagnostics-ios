@@ -229,8 +229,10 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
             let timeoutItem = DispatchWorkItem { [weak self] in
                 guard let self, let pending = self.activeCommandContinuation else { return }
                 self.activeCommandContinuation = nil
+                self.responseBuffer = ""
                 self.isCommandInFlight = false
-                self.lastCommandCompletionTime = Date()
+                // Margine extra post-timeout per scartare eventuali frame ritardati prima del comando successivo
+                self.lastCommandCompletionTime = Date().addingTimeInterval(0.045)
                 pending.resume(throwing: TransportError.timeout(command: next.command, timeoutSec: next.timeoutSec))
                 self.pumpNextCommandIfIdle()
             }
@@ -473,6 +475,11 @@ extension CoreBluetoothELMTransport: CBPeripheralDelegate {
 
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard peripheral === activePeripheral, characteristic === notifyCharacteristic, error == nil, let data = characteristic.value else { return }
+        // Scarta eventuali byte in ritardo arrivati dopo la scadenza di un comando precedente quando non c'è richiesta attiva
+        guard isCommandInFlight, activeCommandContinuation != nil else {
+            responseBuffer = ""
+            return
+        }
         let chunk = String(decoding: data, as: UTF8.self)
         responseBuffer.append(chunk)
         if responseBuffer.contains(">") {

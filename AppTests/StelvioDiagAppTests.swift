@@ -60,4 +60,19 @@ final class StelvioDiagAppTests: XCTestCase {
         // Verifica che PROXI preflight blocchi su KONNWEI senza A5/A6
         XCTAssertEqual(vm.proxiPreflight?.adapterCanCompleteFullProxi, false)
     }
+
+    func testUnconfirmed052ReplayShowsRigenerazioneNonConfermataWithoutInterruptAlert() async throws {
+        let vm = AppViewModel()
+        let bundle = try XCTUnwrap(vm.catalog)
+        let unconfReplay = try XCTUnwrap(bundle.replaySessions.first { $0.id == "replay-unconfirmed-052-regen" })
+
+        vm.activateReplaySession(unconfReplay)
+        for _ in 0..<100 where vm.preparingSession {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        XCTAssertEqual(vm.dpfRegenSnapshot.statusHeadlineIt, "Rigenerazione non confermata")
+        XCTAssertFalse(vm.dpfRegenSnapshot.interruptedAlertActive)
+        XCTAssertEqual(vm.lastValidSamples["ecm_dpf_diff_pressure"]?.value ?? -999, 15.0, accuracy: 0.01)
+    }
 }

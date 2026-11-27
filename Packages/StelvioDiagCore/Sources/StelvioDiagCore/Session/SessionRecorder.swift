@@ -18,7 +18,11 @@ public struct RecordedSession: Codable, Sendable, Equatable, Identifiable {
     public var imaRecords: [InjectorIMARecord]
     public var flightRecorder: ECUFlightRecorderSnapshot?
     public var regenEventsLog: [String]
+    public var regenEvents: [DPFRegenNotificationEvent]
     public var healthReport: VehicleHealthReport?
+    public var calibrationVerification: CalibrationVerificationReport?
+    public var koeoDPFZero: KOEODPFZeroCalibration?
+    public var pairedComparisons: [PairedSignalComparison]
 
     public init(
         id: String = UUID().uuidString,
@@ -38,7 +42,11 @@ public struct RecordedSession: Codable, Sendable, Equatable, Identifiable {
         imaRecords: [InjectorIMARecord] = [],
         flightRecorder: ECUFlightRecorderSnapshot? = nil,
         regenEventsLog: [String] = [],
-        healthReport: VehicleHealthReport? = nil
+        regenEvents: [DPFRegenNotificationEvent] = [],
+        healthReport: VehicleHealthReport? = nil,
+        calibrationVerification: CalibrationVerificationReport? = nil,
+        koeoDPFZero: KOEODPFZeroCalibration? = nil,
+        pairedComparisons: [PairedSignalComparison] = []
     ) {
         self.id = id
         self.titleIt = titleIt
@@ -57,14 +65,18 @@ public struct RecordedSession: Codable, Sendable, Equatable, Identifiable {
         self.imaRecords = imaRecords
         self.flightRecorder = flightRecorder
         self.regenEventsLog = regenEventsLog
+        self.regenEvents = regenEvents
         self.healthReport = healthReport
+        self.calibrationVerification = calibrationVerification
+        self.koeoDPFZero = koeoDPFZero
+        self.pairedComparisons = pairedComparisons
     }
 
-    // Retrocompatibilità Codable con sessioni salvate prima della v1.2
     enum CodingKeys: String, CodingKey {
         case id, titleIt, createdAt, isExampleReplay, vehicleModel, variantId, vin, adapterName
         case ecuIdentities, dtcs, markers, samples, channelHealthSnapshot, analysisResults
-        case imaRecords, flightRecorder, regenEventsLog, healthReport
+        case imaRecords, flightRecorder, regenEventsLog, regenEvents, healthReport
+        case calibrationVerification, koeoDPFZero, pairedComparisons
     }
 
     public init(from decoder: Decoder) throws {
@@ -86,7 +98,11 @@ public struct RecordedSession: Codable, Sendable, Equatable, Identifiable {
         imaRecords = try c.decodeIfPresent([InjectorIMARecord].self, forKey: .imaRecords) ?? []
         flightRecorder = try c.decodeIfPresent(ECUFlightRecorderSnapshot.self, forKey: .flightRecorder)
         regenEventsLog = try c.decodeIfPresent([String].self, forKey: .regenEventsLog) ?? []
+        regenEvents = try c.decodeIfPresent([DPFRegenNotificationEvent].self, forKey: .regenEvents) ?? []
         healthReport = try c.decodeIfPresent(VehicleHealthReport.self, forKey: .healthReport)
+        calibrationVerification = try c.decodeIfPresent(CalibrationVerificationReport.self, forKey: .calibrationVerification)
+        koeoDPFZero = try c.decodeIfPresent(KOEODPFZeroCalibration.self, forKey: .koeoDPFZero)
+        pairedComparisons = try c.decodeIfPresent([PairedSignalComparison].self, forKey: .pairedComparisons) ?? []
     }
 }
 
@@ -143,43 +159,116 @@ public enum ReportExporter {
         return String(trimmed.prefix(6)) + String(repeating: "*", count: trimmed.count - 6)
     }
 
+    private static func valueStateCode(for sample: SamplePoint, definition: ParameterDefinition?) -> String {
+        guard sample.value != nil else { return "DATO_ASSENTE" }
+        if case .stale = sample.freshness { return "PRECEDENTE_SCADUTO" }
+        switch definition?.signalKind {
+        case .sensorMeasured: return "MISURATO_SENSORE"
+        case .ecuEstimate: return "STIMA_ECU"
+        case .commandedTarget: return "OBIETTIVO_ECU"
+        case .statusCounter: return "STATO_CONTATORE"
+        case .appCalculated: return "CALCOLATO_APP"
+        case .none: return "VALIDO"
+        }
+    }
+
     public static func exportCSV(session: RecordedSession, parametersById: [String: ParameterDefinition], redactPersonalData: Bool = true) -> String {
         var lines: [String] = []
+        let cal = session.calibrationVerification ?? CalibrationIdentityResolver.resolve(
+            selectedVariantId: session.variantId,
+            ecuIdentities: session.ecuIdentities,
+            flightRecorder: session.flightRecorder
+        )
         let vinStr = redactPersonalData ? redactVIN(session.vin) : session.vin
-        lines.append("# Stelvio Diagnostica CSV;Sessione=\(session.titleIt);EsempioReplay=\(session.isExampleReplay);VIN=\(vinStr)")
-        lines.append("elapsed_sec,parameter_id,parameter_name_it,ecu,signal_kind,value,unit,raw_hex,latency_ms,freshness")
+        let readSw = cal.readECUSoftwareNumber ?? "NON_LETTA"
+        lines.append("# Stelvio Diagnostica CSV;Sessione=\(session.titleIt);EsempioReplay=\(session.isExampleReplay);VIN=\(vinStr);ProfiloSelezionato=\(cal.selectedProfileVariantId);IdentitaSWLetta=\(readSw)")
+        lines.append("elapsed_sec,parameter_id,parameter_name_it,ecu,requested_did,signal_kind,value_state,value,unit,raw_hex,raw_int,latency_ms,interval_sec,freshness,diagnostic_outcome")
+
+        var prevValidElapsedByParam: [String: Double] = [:]
 
         for s in session.samples.sorted(by: { $0.elapsedSec < $1.elapsedSec }) {
             let p = parametersById[s.parameterId]
             let name = (p?.nameIt ?? s.parameterId).replacingOccurrences(of: ",", with: " ")
             let ecu = p?.ecu ?? "ECM"
-            let kind = p?.signalKind.labelIt ?? "-"
+            let reqDid = s.requestedCommandHex ?? p?.requestHexCommand ?? "-"
+            let kind = p?.signalKind.labelIt.replacingOccurrences(of: ",", with: " ") ?? "-"
+            let stateCode = valueStateCode(for: s, definition: p)
             let unit = p?.unit ?? ""
             let valStr = s.value.map { String(format: "%.4f", $0) } ?? ""
+            let rawIntStr = s.rawInteger.map(String.init) ?? ""
+            var intervalStr = ""
+            if s.value != nil, case .fresh = s.freshness {
+                if let prev = prevValidElapsedByParam[s.parameterId], s.elapsedSec > prev {
+                    intervalStr = String(format: "%.3f", s.elapsedSec - prev)
+                }
+                prevValidElapsedByParam[s.parameterId] = s.elapsedSec
+            }
             let fresh = s.freshness.badgeTextIt
-            lines.append(String(format: "%.3f,%@,%@,%@,%@,%@,%@,%@,%.1f,%@", s.elapsedSec, s.parameterId, name, ecu, kind, valStr, unit, s.rawHex, s.latencyMs, fresh))
+            let diag: String = {
+                if let st = s.attemptStatus {
+                    if st.isValid {
+                        return s.attributedViaEchoedDID ? "Valido (attribuito da DID eco)" : "Valido"
+                    }
+                    return st.explanationIt.replacingOccurrences(of: ",", with: ";")
+                }
+                if case .stale(let age) = s.freshness {
+                    return String(format: "Lettura precedente vecchia (età %.1fs)", age)
+                }
+                if case .missing(let reason) = s.freshness {
+                    return reason.replacingOccurrences(of: ",", with: ";")
+                }
+                return s.value != nil ? "Valido" : "Dato assente"
+            }()
+
+            lines.append(String(
+                format: "%.3f,%@,%@,%@,%@,%@,%@,%@,%@,%@,%@,%.1f,%@,%@,%@",
+                s.elapsedSec, s.parameterId, name, ecu, reqDid, kind, stateCode, valStr, unit, s.rawHex, rawIntStr, s.latencyMs, intervalStr, fresh, diag
+            ))
         }
         return lines.joined(separator: "\n") + "\n"
     }
 
-    public static func exportMarkdownReport(session: RecordedSession, parametersById: [String: ParameterDefinition], redactPersonalData: Bool = true) -> String {
+    public static func exportMarkdownReport(
+        session: RecordedSession,
+        parametersById: [String: ParameterDefinition],
+        referenceNow: Date? = nil,
+        staleThresholdSec: Double = 3.5,
+        redactPersonalData: Bool = true
+    ) -> String {
         let vinOut = redactPersonalData ? redactVIN(session.vin) : session.vin
         let adapterOut = redactPersonalData ? "Adattatore BLE (ID oscurato)" : session.adapterName
+        let cal = session.calibrationVerification ?? CalibrationIdentityResolver.resolve(
+            selectedVariantId: session.variantId,
+            ecuIdentities: session.ecuIdentities,
+            flightRecorder: session.flightRecorder
+        )
+
         var md = """
         # Report Diagnostico Alfa Romeo Stelvio
 
         - **Sessione**: \(session.titleIt)
         - **Tipo acquisizione**: \(session.isExampleReplay ? "REGISTRAZIONE DI ESEMPIO (REPLAY)" : "Acquisizione Live su Vettura")
-        - **Veicolo**: \(session.vehicleModel) (`\(session.variantId)`)
+        - **Veicolo**: \(session.vehicleModel)
+        - **Profilo veicolo selezionato**: `\(cal.selectedProfileVariantId)`
+        - **Identità software ECU effettivamente letta**: `\(cal.readECUSoftwareNumber ?? "Non letta / Non verificata")` (\(cal.isIdentityVerified ? "Calibrazione verificata" : "Regole specifiche calibrazione in attesa di verifica SW"))
         - **VIN**: `\(vinOut)`
         - **Interfaccia**: \(adapterOut)
-
-        ## 1. Centraline Identificate
         """
-        for id in session.ecuIdentities {
-            md += "\n- **\(id.ecu)** (\(id.protocolDescription)): HW `\(id.boschHw ?? "-")` / FCA `\(id.fcaHw ?? "-")` · SW `\(id.swNumber ?? "-")` · CAL `\(id.calNumber ?? "-")`"
+
+        if let zero = session.koeoDPFZero {
+            md += String(format: "\n- **Zero ΔP DPF registrato a KOEO (motore spento %.0f rpm)**: `%+.1f mbar` (%d campioni, grezzo `%@`)", zero.verifiedEngineOffRPM, zero.offsetMbar, zero.sampleCount, zero.rawHexSamples.joined(separator: " / "))
         }
-        md += "\n\n## 2. Codici Guasto (DTC)\n"
+
+        md += "\n\n## 1. Centraline Identificate\n"
+        if session.ecuIdentities.isEmpty {
+            md += "- Identità centralina non acquisita in questa sessione.\n"
+        } else {
+            for id in session.ecuIdentities {
+                md += "- **\(id.ecu)** (\(id.protocolDescription)): HW `\(id.boschHw ?? "-")` / FCA `\(id.fcaHw ?? "-")` · SW `\(id.swNumber ?? "-")` · CAL `\(id.calNumber ?? "-")`\n"
+            }
+        }
+
+        md += "\n## 2. Codici Guasto (DTC)\n"
         if session.dtcs.isEmpty {
             md += "- Nessun codice guasto rilevato.\n"
         } else {
@@ -187,21 +276,69 @@ public enum ReportExporter {
                 md += "- **\(d.code)** [\(d.ecu) · \(d.serviceOrigin) · Stato `0x\(d.statusByteHex)`]: \(d.titleIt) (\(d.flags.summaryIt))\n"
             }
         }
-        md += "\n## 3. Marcatori Operatore\n"
-        for m in session.markers {
-            md += String(format: "- `t=%.1fs` — %@\n", m.timestampOffsetSec, m.label)
+
+        if let hr = session.healthReport {
+            md += "\n## 3. Pagella Copertura Reale & Sottosistemi (`\(hr.overallScore)/100`)\n"
+            md += "- **Riepilogo DTC**: \(hr.dtcSummaryIt)\n"
+            md += "- **Sintesi**: \(hr.headlineIt)\n"
+            for sub in hr.subsystems {
+                let dtcPart = sub.detectedDTCs.isEmpty ? "DTC: nessuno" : "DTC: \(sub.detectedDTCs.joined(separator: ", "))"
+                md += "- **\(sub.nameIt)** [\(sub.status.rawValue) · \(dtcPart)]: \(sub.summaryIt)\n"
+                md += "  - \(sub.dataAvailabilityIt) | \(sub.measuredSignalsIt) | \(sub.ecuEstimatedSignalsIt)\n"
+            }
         }
-        md += "\n## 4. Analisi Diagnostica & Prossime Verifiche\n"
+
+        if !session.pairedComparisons.isEmpty {
+            md += "\n## 4. Confronto Coppie Sincrone (Obiettivo vs Misurato)\n"
+            for pair in session.pairedComparisons {
+                md += "- **\(pair.titleIt)** [\(pair.status.rawValue)]: \(pair.summaryIt)\n"
+            }
+        }
+
+        md += "\n## 5. Eventi Rigenerazione DPF & Marcatori Operatore\n"
+        if session.regenEvents.isEmpty && session.regenEventsLog.isEmpty && session.markers.isEmpty {
+            md += "- Nessun evento di rigenerazione o marcatore registrato.\n"
+        } else {
+            for ev in session.regenEvents {
+                md += "- \(ev.formattedExportSummaryIt)\n"
+            }
+            if session.regenEvents.isEmpty {
+                for line in session.regenEventsLog {
+                    md += "- \(line)\n"
+                }
+            }
+            for m in session.markers {
+                md += String(format: "- `t=%.1fs` — %@\n", m.timestampOffsetSec, m.label)
+            }
+        }
+
+        md += "\n## 6. Analisi Diagnostica & Prossime Verifiche\n"
         for a in session.analysisResults {
             md += "### \(a.symptomTitleIt)\n- **Esito**: `\(a.verdict.rawValue)` — \(a.summaryIt)\n"
             for h in a.hypotheses {
                 md += "- Ipotesi **\(h.titleIt)** (Compatibilità: \(h.compatibilityScore)) → Prossima verifica: \(h.discriminatingNextCheckIt)\n"
             }
         }
-        md += "\n## 5. Metriche Canale\n"
+
+        md += "\n## 7. Stato Canali, Intervallo Reale & Valori Grezzi (Confronto Launch)\n"
+        let evalNow = referenceNow ?? session.samples.map(\.timestamp).max() ?? session.createdAt
         for h in session.channelHealthSnapshot.sorted(by: { $0.parameterId < $1.parameterId }) {
-            let pName = parametersById[h.parameterId]?.nameIt ?? h.parameterId
-            md += String(format: "- **%@**: %.2f Hz · latenza media %.1f ms · persi %d/%d\n", pName, h.effectiveHz, h.averageLatencyMs, h.droppedSamples, h.totalRequests)
+            let p = parametersById[h.parameterId]
+            let pName = p?.nameIt ?? h.parameterId
+            let kind = p?.signalKind.labelIt ?? "-"
+            let unit = p?.unit ?? ""
+            let dtStr = h.averageSampleIntervalSec.map { String(format: "Δt medio %.2fs", $0) } ?? "Δt n/d"
+            let disp = h.displayState(at: evalNow, staleThresholdSec: staleThresholdSec)
+            let stateDetail: String
+            switch disp {
+            case .validFresh(let v, let age, let rHex, let rInt):
+                stateDetail = String(format: "VALIDO LIVE: %.2f %@ (età %.1fs · grezzo `%@`%@)", v, unit, age, rHex, rInt.map { " / raw=\($0)" } ?? "")
+            case .staleLastValid(let v, let age, let rHex, let rInt, let fail):
+                stateDetail = String(format: "LETTURA PRECEDENTE VECCHIA: %.2f %@ (età %.1fs · grezzo `%@`%@%@)", v, unit, age, rHex, rInt.map { " / raw=\($0)" } ?? "", fail.map { " · ultimo tentativo: \($0)" } ?? "")
+            case .absent(let reason, let lastHex):
+                stateDetail = "DATO ASSENTE: \(reason)" + (lastHex.map { " (grezzo `\($0)`)" } ?? "")
+            }
+            md += String(format: "- **%@** [%@]: %@ · %.2f Hz (%@) · latenza %.1f ms · persi %d/%d\n", pName, kind, stateDetail, h.effectiveHz, dtStr, h.averageLatencyMs, h.droppedSamples, h.totalRequests)
         }
         return md
     }

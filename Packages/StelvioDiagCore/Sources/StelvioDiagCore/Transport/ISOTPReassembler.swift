@@ -85,6 +85,19 @@ public enum ISOTPReassembler {
             let bytes = parseHexBytes(payloadHexStr)
             guard !bytes.isEmpty else { continue }
 
+            // Rileva header CAN 29-bit troncato a metà sulla seriale BLE (es. "F1 10 05 62 38 0A 01 56" dove manca "18DA")
+            if bytes.count >= 3, bytes[0] == 0xF1, [0x10, 0x18, 0x28, 0x2A, 0x3A, 0x40, 0x60, 0xC7, 0xDA].contains(bytes[1]) {
+                flatMessages.append(
+                    ReassembledISOTPMessage(
+                        canSourceHeader: defaultHeader,
+                        payload: bytes,
+                        isTruncated: true,
+                        errorReasonIt: "Frame CAN parziale (header 29-bit troncato su seriale BLE: \(bytes.prefix(3).map { String(format: "%02X", $0) }.joined(separator: " ")))"
+                    )
+                )
+                continue
+            }
+
             // Controllo PCI ISO-TP solo se i dati sembrano un frame CAN completo con byte PCI o se siamo in modalità raw
             // Se inizia direttamente con risposta UDS/OBD valida (`62`, `41`, `43`, `47`, `4A`, `59`, `7F`, `50`) senza PCI (modalità ATCAF1):
             if bytes[0] == 0x62 || bytes[0] == 0x41 || bytes[0] == 0x43 || bytes[0] == 0x47 || bytes[0] == 0x4A || bytes[0] == 0x59 || bytes[0] == 0x7F || bytes[0] == 0x50 {

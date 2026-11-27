@@ -15,36 +15,55 @@ struct SymptomAssistantView: View {
 
     var body: some View {
         List {
-            Section("Stato del veicolo") {
+            Section("Stato DPF, Identità ECU & Copertura Reale") {
                 HStack {
-                    Image(systemName: viewModel.dpfRegenSnapshot.isRegenerating ? "flame.fill" : (viewModel.thermalCooldown.safeToShutdown ? "checkmark.shield" : "thermometer.high"))
-                        .foregroundStyle(viewModel.dpfRegenSnapshot.isRegenerating ? .red : (viewModel.thermalCooldown.safeToShutdown ? .green : .orange))
+                    Image(systemName: viewModel.dpfRegenSnapshot.isRegenerating ? "flame.fill" : (viewModel.dpfRegenSnapshot.phase == .indeterminate || viewModel.dpfRegenSnapshot.phase == .possibleStart ? "questionmark.diamond" : (viewModel.thermalCooldown.safeToShutdown ? "checkmark.shield" : "thermometer.high")))
+                        .foregroundStyle(viewModel.dpfRegenSnapshot.isRegenerating ? .red : (viewModel.dpfRegenSnapshot.interruptedAlertActive ? .red : (viewModel.dpfRegenSnapshot.phase == .indeterminate || viewModel.dpfRegenSnapshot.phase == .possibleStart ? .orange : .green)))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(viewModel.dpfRegenSnapshot.phase.labelIt).font(.subheadline.bold())
-                        Text(viewModel.thermalCooldown.headlineIt).font(.caption).foregroundStyle(.secondary)
+                        Text(viewModel.dpfRegenSnapshot.statusHeadlineIt).font(.subheadline.bold())
+                        Text(viewModel.dpfRegenSnapshot.triggerReasonIt).font(.caption2).foregroundStyle(.secondary)
+                        Text(viewModel.thermalCooldown.headlineIt).font(.caption2).foregroundStyle(.secondary)
                     }
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Profilo selezionato: \(viewModel.calibrationVerification.selectedProfileVariantId)")
+                        .font(.caption2.monospaced())
+                    Text("Identità SW letta: \(viewModel.calibrationVerification.readECUSoftwareNumber ?? "Non letta")")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(viewModel.calibrationVerification.isIdentityVerified ? .green : .orange)
                 }
 
                 if let health = viewModel.healthReport {
                     HStack {
-                        Text("Indice Salute Generale").font(.subheadline.bold())
+                        Text("Pagella Copertura & Salute").font(.subheadline.bold())
                         Spacer()
                         Text("\(health.overallScore)/100")
                             .font(.headline.monospacedDigit())
                             .foregroundStyle(health.overallScore >= 85 ? .green : (health.overallScore >= 60 ? .orange : .red))
                     }
+                    Text(health.dtcSummaryIt)
+                        .font(.caption2.bold())
+                        .foregroundStyle(viewModel.dtcs.isEmpty ? .green : .red)
+
                     ForEach(health.subsystems) { sub in
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 3) {
                             HStack {
                                 Text(sub.nameIt).font(.caption.bold())
                                 Spacer()
                                 Text(sub.status.rawValue)
                                     .font(.caption2.bold())
-                                    .foregroundStyle(sub.status == .optimal ? .green : (sub.status == .critical ? .red : .orange))
+                                    .foregroundStyle(statusColor(sub.status))
                             }
-                            Text(sub.summaryIt).font(.caption2)
-                            Text(sub.measuredDetailIt).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                            Text(sub.summaryIt).font(.caption2.weight(.medium))
+                            Text("\(sub.dataAvailabilityIt) · DTC: \(sub.detectedDTCs.isEmpty ? "nessuno" : sub.detectedDTCs.joined(separator: ", "))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text("\(sub.measuredSignalsIt) | \(sub.ecuEstimatedSignalsIt)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
                         }
+                        .padding(.vertical, 2)
                     }
                 }
             }
@@ -125,6 +144,14 @@ struct SymptomAssistantView: View {
             }
         }
         .navigationTitle("Analisi dei sintomi")
+    }
+
+    private func statusColor(_ status: SubsystemHealthStatus) -> Color {
+        switch status {
+        case .optimal: return .green
+        case .partialData, .unavailable, .warning: return .orange
+        case .critical: return .red
+        }
     }
 
     private func iconFor(_ v: DiagnosticVerdictKind) -> String {

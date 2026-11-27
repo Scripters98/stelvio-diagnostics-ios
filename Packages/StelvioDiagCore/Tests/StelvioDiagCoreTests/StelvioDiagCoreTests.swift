@@ -35,10 +35,16 @@ final class StelvioDiagCoreTests: XCTestCase {
         guard case .valid(let ect, _, _) = ectOutcome else { return XCTFail("ECT decode fallita") }
         XCTAssertEqual(ect, 84.0, accuracy: 0.05)
 
-        // DPF Diff Pressure negativo -3 mbar (0xFFFD Int16) e positivo 24 mbar (0x0018)
-        let dpfNeg = ParameterDecoder.decode(payload: [0x62, 0x18, 0xE2, 0xFF, 0xFD], definition: byId["ecm_dpf_diff_pressure"]!)
-        guard case .valid(let negVal, _, _) = dpfNeg else { return XCTFail("DPF neg fallita") }
+        // DPF Diff Pressure EDC17C69 UInt16 con offset -32768 (0x7FFD = -3 mbar, 0x8000 = 0 mbar, 0x8004 = +4 mbar)
+        let dpfNeg = ParameterDecoder.decode(payload: [0x62, 0x18, 0xE2, 0x7F, 0xFD], definition: byId["ecm_dpf_diff_pressure"]!)
+        guard case .valid(let negVal, let negRaw, _) = dpfNeg else { return XCTFail("DPF neg fallita") }
         XCTAssertEqual(negVal, -3.0, accuracy: 0.01)
+        XCTAssertEqual(negRaw, 0x7FFD)
+
+        let dpfRealLog = ParameterDecoder.decode(payload: [0x62, 0x18, 0xE2, 0x80, 0x04], definition: byId["ecm_dpf_diff_pressure"]!)
+        guard case .valid(let posVal, let posRaw, _) = dpfRealLog else { return XCTFail("DPF 80 04 fallita") }
+        XCTAssertEqual(posVal, 4.0, accuracy: 0.01)
+        XCTAssertEqual(posRaw, 0x8004)
 
         // Iniettore C2 negativo -0.35 mm3/str (0xFFDD Int16 = -35 * 0.01 = -0.35)
         let inj2 = ParameterDecoder.decode(payload: [0x62, 0x38, 0x01, 0xFF, 0xDD], definition: byId["ecm_inj_corr_2"]!)
@@ -475,25 +481,32 @@ final class StelvioDiagCoreTests: XCTestCase {
     func test11_DPFRegenAlerts_SlowBusOver200ms_HealthScore_And_LLMsExport() async throws {
         let bundle = try CatalogLoader.loadBundledCatalog()
         let byId = Dictionary(uniqueKeysWithValues: bundle.parameters.map { ($0.id, $0) })
-        let template = try XCTUnwrap(bundle.replaySessions.last)
+        let template = try XCTUnwrap(bundle.replaySessions.first { $0.id == "replay-dpf-active-regen-slowbus" })
 
-        // 1. Transizioni DPFRegenMonitor (nessuna notifica duplicata) + Cooldown
+        // 1. Transizioni DPFRegenMonitor multi-campione (nessuna notifica duplicata) + Cooldown
         var monitor = DPFRegenMonitor()
         let t0 = Date()
         let s0 = monitor.update(values: ["ecm_rpm": 1700, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 310], at: t0)
         XCTAssertFalse(s0.snapshot.isRegenerating)
         XCTAssertNil(s0.event)
 
-        let s1 = monitor.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 45, "ecm_dpf_temp_up": 615, "ecm_fuel_after": 9.8], at: t0.addingTimeInterval(2))
-        XCTAssertTrue(s1.snapshot.isRegenerating)
-        XCTAssertEqual(s1.event?.kind, .active)
+        // Campione 1 coerente -> possibleStart (in attesa di conferma sul 2° campione)
+        let s1a = monitor.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 45, "ecm_dpf_temp_up": 615, "ecm_fuel_after": 9.8], at: t0.addingTimeInterval(2))
+        XCTAssertEqual(s1a.snapshot.phase, .possibleStart)
+        XCTAssertNil(s1a.event)
 
-        let s2 = monitor.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 90, "ecm_dpf_temp_up": 620, "ecm_fuel_after": 8.0], at: t0.addingTimeInterval(4))
+        // Campione 2 coerente -> active confermato con segnali esportati!
+        let s1b = monitor.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 60, "ecm_dpf_temp_up": 618, "ecm_fuel_after": 9.2], at: t0.addingTimeInterval(4))
+        XCTAssertTrue(s1b.snapshot.isRegenerating)
+        XCTAssertEqual(s1b.event?.kind, .active)
+        XCTAssertFalse(s1b.event?.triggeringSignals.isEmpty ?? true)
+
+        let s2 = monitor.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 90, "ecm_dpf_temp_up": 620, "ecm_fuel_after": 8.0], at: t0.addingTimeInterval(6))
         XCTAssertTrue(s2.snapshot.isRegenerating)
         XCTAssertNil(s2.event)
 
-        _ = monitor.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 390, "ecm_dpf_soot_grams": 4.1, "ecm_dpf_clogging_pct": 18], at: t0.addingTimeInterval(6))
-        let s4 = monitor.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 360, "ecm_dpf_soot_grams": 4.1, "ecm_dpf_clogging_pct": 18], at: t0.addingTimeInterval(8))
+        _ = monitor.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 390, "ecm_dpf_soot_grams": 4.1, "ecm_dpf_clogging_pct": 18], at: t0.addingTimeInterval(8))
+        let s4 = monitor.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 360, "ecm_dpf_soot_grams": 4.1, "ecm_dpf_clogging_pct": 18], at: t0.addingTimeInterval(10))
         XCTAssertFalse(s4.snapshot.isRegenerating)
         XCTAssertEqual(s4.event?.kind, .completed)
 
@@ -516,5 +529,159 @@ final class StelvioDiagCoreTests: XCTestCase {
         let md = LLMDiagnosticExporter.exportLLMsContextMarkdown(session: sess, parametersById: byId, busTiming: timing, healthReport: health, redactPersonalData: true)
         XCTAssertTrue(md.contains("llms.txt") && md.contains("ZARFAH***********"))
         XCTAssertFalse(md.contains("ZARFAHBN0J7000000"))
+    }
+
+    func test12_AcceptanceCriteria_LogReplay_DIDAttribution_ZeroVsStale_Disconnect_And_PartialCoverage() async throws {
+        let bundle = try CatalogLoader.loadBundledCatalog()
+        let byId = Dictionary(uniqueKeysWithValues: bundle.parameters.map { ($0.id, $0) })
+
+        // CRITERIO 1: Sessione con 0,52% avanzamento, T.DPF a monte <= 122,46 °C e post-iniezione a zero -> "Rigenerazione non confermata", avviso interruzione inattivo
+        let unconfTemplate = try XCTUnwrap(bundle.replaySessions.first { $0.id == "replay-unconfirmed-052-regen" })
+        let unconfTransport = ReplayTransport(template: unconfTemplate)
+        _ = try await unconfTransport.connect(adapterId: "UNCONF-052")
+        let unconfDriver = ELM327SessionDriver(transport: unconfTransport)
+        _ = try await unconfDriver.initializeELM()
+        let dpfDefs = ["ecm_rpm", "ecm_dpf_diff_pressure", "ecm_dpf_regen_progress", "ecm_dpf_temp_up", "ecm_dpf_temp_down", "ecm_fuel_after", "ecm_dpf_soot_grams", "ecm_dpf_clogging_pct"].compactMap { byId[$0] }
+        var unconfMon = DPFRegenMonitor()
+        var emittedEvents: [DPFRegenNotificationEvent] = []
+        var latestVals: [String: Double] = [:]
+        let baseT = Date()
+        for idx in 0..<unconfTemplate.frames.count {
+            await unconfTransport.setFrameIndex(idx)
+            let batch = await unconfDriver.pollParameters(dpfDefs, sessionStart: baseT, allCatalogParameters: bundle.parameters)
+            for s in batch { if let v = s.value { latestVals[s.parameterId] = v } }
+            let stepRes = unconfMon.update(values: latestVals, at: baseT.addingTimeInterval(unconfTemplate.frames[idx].timestampOffsetSec))
+            if let ev = stepRes.event { emittedEvents.append(ev) }
+            if idx == 0 {
+                XCTAssertEqual(stepRes.snapshot.statusHeadlineIt, "Rigenerazione non confermata")
+                XCTAssertFalse(stepRes.snapshot.interruptedAlertActive)
+            }
+        }
+        let finalUnconf = unconfMon.update(values: latestVals, at: baseT.addingTimeInterval(6.0)).snapshot
+        XCTAssertEqual(finalUnconf.statusHeadlineIt, "Rigenerazione non confermata")
+        XCTAssertFalse(finalUnconf.interruptedAlertActive)
+        XCTAssertTrue(emittedEvents.isEmpty, "Nessun avviso di avvio o interruzione deve scattare su 0,52% a 122,46 °C")
+
+        // Verifica anche replay log grezzo reale (con 62 18 E2 80 04, 62 18 AA su 22380B, 62 18 A5 su 223835 e frame F1 10 troncato)
+        let rawLogEntries: [CSVLogReplayer.RawLogEntry] = [
+            .init(elapsedSec: 19.7, parameterId: "ecm_dpf_diff_pressure", rawHex: "62 18 E2 80 04", latencyMs: 89.9),
+            .init(elapsedSec: 19.8, parameterId: "ecm_dpf_km_replacement", rawHex: "F1 10 05 62 38 0A 01 56", latencyMs: 29.7),
+            .init(elapsedSec: 23.9, parameterId: "ecm_dpf_clogging_pct", rawHex: "62 18 E4 17 FA", latencyMs: 89.7),
+            .init(elapsedSec: 26.2, parameterId: "ecm_dpf_regen_progress", rawHex: "62 18 AA 01 52 00 00 01 0E 32 00 09 05 00 11", latencyMs: 443.5),
+            .init(elapsedSec: 26.6, parameterId: "ecm_dpf_flow_res_regens", rawHex: "62 18 A5 00", latencyMs: 60.1),
+            .init(elapsedSec: 29.3, parameterId: "ecm_fuel_after", rawHex: "62 18 CC 00 00", latencyMs: 149.3),
+            .init(elapsedSec: 127.1, parameterId: "ecm_dpf_temp_up", rawHex: "62 18 DE 1F BB", latencyMs: 179.7)
+        ]
+        let logReport = CSVLogReplayer.replayEntries(rawLogEntries, catalog: bundle)
+        XCTAssertEqual(logReport.lastValidSamplesByParam["ecm_dpf_diff_pressure"]?.value ?? -999, 4.0, accuracy: 0.01)
+        XCTAssertEqual(logReport.lastValidSamplesByParam["ecm_dpf_soot_grams"]?.value ?? -999, 33.8, accuracy: 0.05)
+        XCTAssertNil(logReport.lastValidSamplesByParam["ecm_dpf_regen_progress"])
+        XCTAssertNil(logReport.lastValidSamplesByParam["ecm_dpf_flow_res_regens"])
+        XCTAssertEqual(logReport.lastValidSamplesByParam["ecm_dpf_interrupted_regens"]?.value ?? -999, 0.0, accuracy: 0.01)
+        XCTAssertNil(logReport.lastValidSamplesByParam["ecm_dpf_km_replacement"])
+
+        // CRITERIO 2: Risposta con DID inatteso lascia invariato il parametro richiesto e produce esito diagnostico leggibile
+        let dpfTemplate = try XCTUnwrap(bundle.replaySessions.first { $0.id == "replay-dpf-50km-3min" })
+        let didMismatchTransport = ReplayTransport(template: dpfTemplate)
+        _ = try await didMismatchTransport.connect(adapterId: "DID-MISMATCH")
+        let didDriver = ELM327SessionDriver(transport: didMismatchTransport)
+        _ = try await didDriver.initializeELM()
+        let flowDef = byId["ecm_dpf_flow_res_regens"]!
+        let firstRead = await didDriver.pollParameters([flowDef], sessionStart: baseT, allCatalogParameters: bundle.parameters)
+        XCTAssertEqual(firstRead.first?.value, 4.0)
+
+        await didMismatchTransport.setFaultRules([.rawOverride(prefix: "223835", rawText: "18DAF110 62 18 A5 02>")])
+        let secondRead = await didDriver.pollParameters([flowDef], sessionStart: baseT, allCatalogParameters: bundle.parameters)
+        let flowAttempt = try XCTUnwrap(secondRead.first { $0.parameterId == "ecm_dpf_flow_res_regens" })
+        XCTAssertNil(flowAttempt.value)
+        let preservedValid = await didDriver.lastValidSamples["ecm_dpf_flow_res_regens"]
+        XCTAssertEqual(preservedValid?.value, 4.0, "Il parametro richiesto 223835 deve restare invariato a 4.0")
+        let routedInt = await didDriver.lastValidSamples["ecm_dpf_interrupted_regens"]
+        XCTAssertEqual(routedInt?.value, 2.0, "La risposta 62 18 A5 02 aggiorna 2218A5")
+        let flowHealth = try XCTUnwrap(await didDriver.channelHealth["ecm_dpf_flow_res_regens"])
+        XCTAssertTrue(flowHealth.lastAttemptStatus?.explanationIt.contains("DID inatteso") == true)
+
+        // CRITERIO 3: ΔP valido 0 mbar, timeout e lettura precedente ormai vecchia distinguibili su dashboard ed export
+        let dpDef = byId["ecm_dpf_diff_pressure"]!
+        var hZero = ChannelHealth(parameterId: dpDef.id)
+        let tZero = Date()
+        hZero.totalRequests = 1
+        hZero.recordValidSample(value: 0.0, rawHex: "62 18 E2 80 00", rawInt: 32768, at: tZero, latencyMs: 88)
+        let dispZero = hZero.displayState(at: tZero.addingTimeInterval(0.3), staleThresholdSec: 3.0)
+        if case .validFresh(let zVal, _, _, let zInt) = dispZero {
+            XCTAssertEqual(zVal, 0.0)
+            XCTAssertEqual(zInt, 32768)
+        } else { XCTFail("0 mbar valido deve risultare validFresh") }
+
+        var hTimeout = ChannelHealth(parameterId: dpDef.id)
+        hTimeout.totalRequests = 1
+        hTimeout.recordFailedAttempt(status: .timeout(timeoutSec: 2.8), rawHex: "", at: tZero)
+        let dispTimeout = hTimeout.displayState(at: tZero.addingTimeInterval(0.3), staleThresholdSec: 3.0)
+        if case .absent(let reason, _) = dispTimeout {
+            XCTAssertTrue(reason.contains("Timeout"))
+        } else { XCTFail("Timeout senza campione precedente deve risultare absent") }
+
+        let dispStale = hZero.displayState(at: tZero.addingTimeInterval(12.0), staleThresholdSec: 3.0)
+        if case .staleLastValid(let sVal, let sAge, _, _, _) = dispStale {
+            XCTAssertEqual(sVal, 0.0)
+            XCTAssertGreaterThan(sAge, 10.0)
+        } else { XCTFail("Lettura precedente oltre soglia deve risultare staleLastValid") }
+
+        let exportSess = RecordedSession(
+            titleIt: "Distinzione 0mbar Timeout Scaduto",
+            isExampleReplay: true,
+            vehicleModel: "Stelvio",
+            variantId: "stelvio-949-22jtdm-210-e6b-g142",
+            vin: "ZARFAHBN0J7000000",
+            adapterName: "KONNWEI",
+            ecuIdentities: [],
+            dtcs: [],
+            samples: [
+                SamplePoint(parameterId: dpDef.id, timestamp: tZero, elapsedSec: 1.0, value: 0.0, rawHex: "62 18 E2 80 00", rawInteger: 32768, requestedCommandHex: "2218E2", latencyMs: 88, freshness: .fresh, attemptStatus: .valid),
+                SamplePoint(parameterId: dpDef.id, timestamp: tZero.addingTimeInterval(4.0), elapsedSec: 5.0, value: nil, rawHex: "", requestedCommandHex: "2218E2", latencyMs: 2800, freshness: .missing(reasonIt: "Timeout"), attemptStatus: .timeout(timeoutSec: 2.8)),
+                SamplePoint(parameterId: dpDef.id, timestamp: tZero.addingTimeInterval(12.0), elapsedSec: 13.0, value: 0.0, rawHex: "62 18 E2 80 00", rawInteger: 32768, requestedCommandHex: "2218E2", latencyMs: 88, freshness: .stale(ageSeconds: 12.0))
+            ],
+            channelHealthSnapshot: [hZero]
+        )
+        let csvOut = ReportExporter.exportCSV(session: exportSess, parametersById: byId)
+        XCTAssertTrue(csvOut.contains("MISURATO_SENSORE,0.0000,mbar,62 18 E2 80 00,32768"))
+        XCTAssertTrue(csvOut.contains("DATO_ASSENTE,,mbar,,,2800.0,,MANCANTE,Timeout"))
+        XCTAssertTrue(csvOut.contains("PRECEDENTE_SCADUTO,0.0000,mbar,62 18 E2 80 00,32768"))
+
+        // CRITERIO 4: Replay con rigenerazione attiva + interruzione connessione -> "Esito indeterminato"
+        var discMon = DPFRegenMonitor()
+        _ = discMon.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 40, "ecm_dpf_temp_up": 610, "ecm_fuel_after": 9.5], at: tZero)
+        let activeConfirm = discMon.update(values: ["ecm_rpm": 2050, "ecm_dpf_regen_progress": 52, "ecm_dpf_temp_up": 622, "ecm_fuel_after": 9.2], at: tZero.addingTimeInterval(2))
+        XCTAssertEqual(activeConfirm.snapshot.phase, .active)
+        let afterDisc = discMon.handleConnectionInterruption(reasonIt: "Caduta connessione BLE simulata", at: tZero.addingTimeInterval(4))
+        XCTAssertEqual(afterDisc.snapshot.phase, .indeterminate)
+        XCTAssertEqual(afterDisc.snapshot.statusHeadlineIt, "Esito indeterminato")
+        XCTAssertEqual(afterDisc.event?.kind, .indeterminate)
+
+        // CRITERIO 5 / REQ 5: Pagella con fuliggine e intasamento disponibili ma ΔP assente -> "DPF — dati parziali. Pressione differenziale assente"
+        let partialHealth = VehicleHealthEvaluator.evaluate(
+            latestValues: ["ecm_dpf_soot_grams": 33.8, "ecm_dpf_clogging_pct": 93.7],
+            koeoValues: [:],
+            dtcs: [],
+            ecuStates: []
+        )
+        let dpfSub = try XCTUnwrap(partialHealth.subsystems.first { $0.id == "health_dpf" })
+        XCTAssertEqual(dpfSub.status, .partialData)
+        XCTAssertEqual(dpfSub.summaryIt, "DPF — dati parziali. Pressione differenziale assente")
+
+        // REQ 4: Coppie sincrone (vicine vs distanti nel tempo) e Zero KOEO guidato
+        let pAligned = PairedSignalEvaluator.evaluateAll(samplesByParamId: [
+            "ecm_boost_target": SamplePoint(parameterId: "ecm_boost_target", timestamp: tZero, elapsedSec: 1.0, value: 1300, rawHex: "62 19 59 85 14", latencyMs: 90, freshness: .fresh),
+            "ecm_boost_measured": SamplePoint(parameterId: "ecm_boost_measured", timestamp: tZero.addingTimeInterval(0.15), elapsedSec: 1.15, value: 1280, rawHex: "62 19 5A 85 00", latencyMs: 90, freshness: .fresh)
+        ])
+        XCTAssertEqual(pAligned.first?.status, .aligned)
+        XCTAssertEqual(pAligned.first?.deviationMeasuredMinusTarget ?? 0, -20.0, accuracy: 0.01)
+
+        let pSkewed = PairedSignalEvaluator.evaluateAll(samplesByParamId: [
+            "ecm_boost_target": SamplePoint(parameterId: "ecm_boost_target", timestamp: tZero, elapsedSec: 1.0, value: 1300, rawHex: "62 19 59 85 14", latencyMs: 90, freshness: .fresh),
+            "ecm_boost_measured": SamplePoint(parameterId: "ecm_boost_measured", timestamp: tZero.addingTimeInterval(3.5), elapsedSec: 4.5, value: 1280, rawHex: "62 19 5A 85 00", latencyMs: 90, freshness: .fresh)
+        ])
+        XCTAssertEqual(pSkewed.first?.status, .excessiveSkew)
+        XCTAssertNil(pSkewed.first?.deviationMeasuredMinusTarget)
     }
 }

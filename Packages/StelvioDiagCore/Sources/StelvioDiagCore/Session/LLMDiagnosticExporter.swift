@@ -53,17 +53,24 @@ public enum LLMDiagnosticExporter {
         let adapterOut = redactPersonalData ? "Adattatore OBD BLE (ID oscurato per privacy)" : session.adapterName
         let isoFmt = ISO8601DateFormatter()
         let effectiveHealth = healthReport ?? session.healthReport
+        let cal = session.calibrationVerification ?? CalibrationIdentityResolver.resolve(
+            selectedVariantId: session.variantId,
+            ecuIdentities: session.ecuIdentities,
+            flightRecorder: session.flightRecorder
+        )
 
         var out = """
         # Stelvio Diagnostica — Contesto Diagnostico AI (`llms.txt`)
 
-        > Sessione diagnostica strutturata da **Alfa Romeo Stelvio (949)** (`\(session.variantId)`) con centralina motore **Bosch EDC17C69**. Tutti i segnali sono già convertiti in unità fisiche con origine dichiarata (sensore, obiettivo comandato, stima ECU o calcolo locale).
+        > Sessione diagnostica strutturata da **Alfa Romeo Stelvio (949)** (`\(session.variantId)`) con centralina motore **Bosch EDC17C69**. Tutti i segnali distinguono esplicitamente valore misurato da sensore, stima ECU, obiettivo comandato, calcolo app e dato assente.
 
-        ## 1. Identità Sessione & Veicolo
+        ## 1. Identità Sessione, Profilo Selezionato & Identità SW Letta
         - **Titolo**: \(session.titleIt)
         - **Modalità Acquisizione**: \(session.isExampleReplay ? "REPLAY OFFLINE DI ESEMPIO (NON dati live su strada)" : "Acquisizione Live da presa OBD-II")
         - **Data Export**: `\(isoFmt.string(from: Date()))`
-        - **Veicolo**: \(session.vehicleModel) (`\(session.variantId)`)
+        - **Veicolo**: \(session.vehicleModel)
+        - **Profilo veicolo selezionato**: `\(cal.selectedProfileVariantId)`
+        - **Identità software ECU effettivamente letta**: `\(cal.readECUSoftwareNumber ?? "Non letta")` (`\(cal.isIdentityVerified ? "verificata" : "non verificata")`)
         - **VIN**: `\(vinOut)`
         - **Interfaccia**: \(adapterOut)
         """
@@ -116,26 +123,34 @@ public enum LLMDiagnosticExporter {
         }
 
         if let hr = effectiveHealth {
-            out += "\n## 6. Pagella Salute Sottosistemi (`\(hr.overallScore)/100`)\n"
+            out += "\n## 6. Pagella Copertura Reale & Sottosistemi (`\(hr.overallScore)/100`)\n"
+            out += "- **\(hr.dtcSummaryIt)**\n"
             out += "- \(hr.headlineIt)\n"
             for sub in hr.subsystems {
-                out += "- **\(sub.nameIt)** [\(sub.status.rawValue)]: \(sub.summaryIt) (`\(sub.measuredDetailIt)`)\n"
+                let dtcTxt = sub.detectedDTCs.isEmpty ? "DTC: nessuno" : "DTC: \(sub.detectedDTCs.joined(separator: ", "))"
+                out += "- **\(sub.nameIt)** [\(sub.status.rawValue) · \(dtcTxt)]: \(sub.summaryIt) (`\(sub.dataAvailabilityIt)` · `\(sub.measuredSignalsIt)` · `\(sub.ecuEstimatedSignalsIt)`)\n"
             }
         }
 
-        out += "\n## 7. Statistiche Parametri Campionati (`KOEO / Min / Media / P95 / Max / Ultimo`)\n"
+        out += "\n## 7. Statistiche Parametri Validati (`Natura / Stato / KOEO / Min / Media / P95 / Max / Ultimo`)\n"
         let grouped = Dictionary(grouping: session.samples, by: \.parameterId)
         let summaries = buildSummaries(grouped: grouped, parametersById: parametersById)
-        out += "| Parametro | ECU | Servizio | Natura | KOEO | Min | Media | P95 | Max | Ultimo | Unità |\n"
-        out += "|---|---|---|---|---:|---:|---:|---:|---:|---:|---|\n"
+        out += "| Parametro | ECU | Servizio | Natura | Stato Dato | KOEO | Min | Media | P95 | Max | Ultimo | Unità |\n"
+        out += "|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---|\n"
         for s in summaries {
-            out += "| \(s.nameIt) | \(s.ecu) | `\(s.serviceAndDid)` | \(s.signalKind) | \(fmtOpt(s.koeoValue)) | \(fmtOpt(s.minValue)) | \(fmtOpt(s.avgValue)) | \(fmtOpt(s.p95Value)) | \(fmtOpt(s.maxValue)) | \(fmtOpt(s.lastValue)) | \(s.unit) |\n"
+            let stateLabel = s.sampleCount > 0 ? s.signalKind : "Dato assente"
+            out += "| \(s.nameIt) | \(s.ecu) | `\(s.serviceAndDid)` | \(s.signalKind) | \(stateLabel) | \(fmtOpt(s.koeoValue)) | \(fmtOpt(s.minValue)) | \(fmtOpt(s.avgValue)) | \(fmtOpt(s.p95Value)) | \(fmtOpt(s.maxValue)) | \(fmtOpt(s.lastValue)) | \(s.unit) |\n"
         }
 
-        if !session.markers.isEmpty || !session.regenEventsLog.isEmpty {
+        if !session.markers.isEmpty || !session.regenEvents.isEmpty || !session.regenEventsLog.isEmpty {
             out += "\n## 8. Eventi Rigenerazione DPF & Marcatori Operatore\n"
-            for ev in session.regenEventsLog {
-                out += "- [DPF Event] \(ev)\n"
+            for ev in session.regenEvents {
+                out += "- [DPF Event] \(ev.formattedExportSummaryIt)\n"
+            }
+            if session.regenEvents.isEmpty {
+                for ev in session.regenEventsLog {
+                    out += "- [DPF Event] \(ev)\n"
+                }
             }
             for m in session.markers {
                 out += String(format: "- `t=%.1fs` — %@\n", m.timestampOffsetSec, m.label)

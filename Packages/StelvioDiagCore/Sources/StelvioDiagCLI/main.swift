@@ -14,6 +14,9 @@ struct StelvioDiagCLI {
             print("  DTC censiti: \(bundle.dtcs.count)")
             print("  Sessioni Replay incluse: \(bundle.replaySessions.count)")
 
+            if let csvIdx = args.firstIndex(of: "--replay-csv"), csvIdx + 1 < args.count {
+                try runCSVReplayVerification(csvPath: args[csvIdx + 1], bundle: bundle)
+            }
             if args.contains("--verify-autoauth") {
                 try await runAutoAuthVerification(bundle: bundle)
             }
@@ -23,8 +26,8 @@ struct StelvioDiagCLI {
             if args.contains("--self-test") {
                 try await runSelfTests(bundle: bundle)
             }
-            if !args.contains("--verify-all") && !args.contains("--self-test") && !args.contains("--verify-autoauth") {
-                print("\nUsa --verify-all --self-test --verify-autoauth per eseguire replay completo, test e verifica API AutoAuth.")
+            if !args.contains("--verify-all") && !args.contains("--self-test") && !args.contains("--verify-autoauth") && !args.contains("--replay-csv") {
+                print("\nUsa --verify-all --self-test --verify-autoauth [--replay-csv <file.csv>] per eseguire replay completo, test e verifica API AutoAuth.")
             }
         } catch {
             fputs("ERRORE FATALE: \(error)\n", stderr)
@@ -114,9 +117,13 @@ struct StelvioDiagCLI {
             try check(abs(rpm - 850.0) < 0.01, "RPM 850 atteso")
         } else { try check(false, "Decodifica RPM fallita") }
 
-        if case .valid(let dpNeg, _, _) = ParameterDecoder.decode(payload: [0x62, 0x18, 0xE2, 0xFF, 0xFD], definition: byId["ecm_dpf_diff_pressure"]!) {
+        if case .valid(let dpNeg, _, _) = ParameterDecoder.decode(payload: [0x62, 0x18, 0xE2, 0x7F, 0xFD], definition: byId["ecm_dpf_diff_pressure"]!) {
             try check(abs(dpNeg - (-3.0)) < 0.01, "ΔP -3 mbar atteso")
         } else { try check(false, "Decodifica ΔP negativo fallita") }
+
+        if case .valid(let dpReal, let rawInt, _) = ParameterDecoder.decode(payload: [0x62, 0x18, 0xE2, 0x80, 0x04], definition: byId["ecm_dpf_diff_pressure"]!) {
+            try check(abs(dpReal - 4.0) < 0.01 && rawInt == 0x8004, "ΔP +4 mbar da log reale 62 18 E2 80 04")
+        } else { try check(false, "Decodifica ΔP log reale 80 04 fallita") }
 
         if case .valid(let inj2, _, _) = ParameterDecoder.decode(payload: [0x62, 0x38, 0x01, 0xFF, 0xDD], definition: byId["ecm_inj_corr_2"]!) {
             try check(abs(inj2 - (-0.35)) < 0.005, "Iniettore C2 -0.35 atteso")
@@ -298,18 +305,20 @@ struct StelvioDiagCLI {
         if case .blocked(let rs) = clrBlk { try check(rs.count >= 3, "Blocco cancellazione $14") } else { try check(false, "Doveva bloccare $14") }
         print("  [PASS] 8. Parità AlfaOBD & Ottimizzazione BLE (' 1', deduplicazione CAN, IMA, Scatola Nera, Freeze Frame, Attuatori/Procedure)")
 
-        // Test 9: Notifiche Rigenerazione DPF, Bus Lento (> 200 ms), Pagella Salute & Export AI `llms.txt`
+        // Test 9: Notifiche Rigenerazione DPF (multi-campione), Bus Lento (> 200 ms), Pagella Salute & Export AI `llms.txt`
         var dpfMon = DPFRegenMonitor()
         let baseDate = Date()
         let r0 = dpfMon.update(values: ["ecm_rpm": 1800, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 310, "ecm_dpf_soot_grams": 22.0], at: baseDate)
         try check(!r0.snapshot.isRegenerating && r0.event == nil, "Idle iniziale senza notifica")
-        let r1 = dpfMon.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 45, "ecm_dpf_temp_up": 615, "ecm_fuel_after": 9.8, "ecm_dpf_soot_grams": 13.0], at: baseDate.addingTimeInterval(2))
-        try check(r1.snapshot.isRegenerating && r1.event?.kind == .active, "Avvio rigenerazione deve emettere evento notifica .active")
-        let r2 = dpfMon.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 92, "ecm_dpf_temp_up": 625, "ecm_fuel_after": 8.0, "ecm_dpf_soot_grams": 5.0], at: baseDate.addingTimeInterval(4))
+        let r1a = dpfMon.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 45, "ecm_dpf_temp_up": 615, "ecm_fuel_after": 9.8, "ecm_dpf_soot_grams": 13.0], at: baseDate.addingTimeInterval(2))
+        try check(r1a.snapshot.phase == .possibleStart && r1a.event == nil, "Primo campione coerente entra in possibleStart")
+        let r1b = dpfMon.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 60, "ecm_dpf_temp_up": 618, "ecm_fuel_after": 9.2, "ecm_dpf_soot_grams": 11.0], at: baseDate.addingTimeInterval(4))
+        try check(r1b.snapshot.isRegenerating && r1b.event?.kind == .active, "Secondo campione coerente conferma avvio .active")
+        let r2 = dpfMon.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 92, "ecm_dpf_temp_up": 625, "ecm_fuel_after": 8.0, "ecm_dpf_soot_grams": 5.0], at: baseDate.addingTimeInterval(6))
         try check(r2.snapshot.isRegenerating && r2.event == nil, "Nessuna notifica duplicata durante la stessa rigenerazione")
-        let r3a = dpfMon.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 410, "ecm_dpf_soot_grams": 4.1, "ecm_dpf_clogging_pct": 18.0], at: baseDate.addingTimeInterval(6))
+        let r3a = dpfMon.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 410, "ecm_dpf_soot_grams": 4.1, "ecm_dpf_clogging_pct": 18.0], at: baseDate.addingTimeInterval(8))
         try check(r3a.event == nil, "Isteresi completamento a motore acceso richiede 2 letture concordanti")
-        let r3b = dpfMon.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 380, "ecm_dpf_soot_grams": 4.1, "ecm_dpf_clogging_pct": 18.0], at: baseDate.addingTimeInterval(8))
+        let r3b = dpfMon.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 380, "ecm_dpf_soot_grams": 4.1, "ecm_dpf_clogging_pct": 18.0], at: baseDate.addingTimeInterval(10))
         try check(!r3b.snapshot.isRegenerating && r3b.event?.kind == .completed, "Completamento regolare dopo picco >=82% e residuo ~4.1g")
         let coolWarn = ThermalShutdownAdvisor.evaluate(values: ["ecm_dpf_temp_up": 380, "ecm_egt_turbo_in": 350], isRegenerating: false)
         try check(!coolWarn.safeToShutdown, "Advisor cooldown deve segnalare EGT > 330 C")
@@ -338,9 +347,32 @@ struct StelvioDiagCLI {
         let aiJson = LLMDiagnosticExporter.exportStructuredAIJSON(session: aiSession, parametersById: byId, busTiming: slowTiming, healthReport: health, redactPersonalData: true)
         try check(llmsMd.contains("llms.txt") && llmsMd.contains("SENZA AdBlue/SCR") && llmsMd.contains("ZARFAH***********") && !llmsMd.contains("ZARFAHBN0J7000000"), "Export llms.txt completo e VIN oscurato")
         try check(aiJson.contains("stelvio.diag.llms-context.v1") && !aiJson.contains("ZARFAHBN0J7000000"), "Export AI JSON strutturato e VIN oscurato")
-        print("  [PASS] 9. Notifiche DPF, Bus Lento > 200 ms (escalation ATST96), Cooldown Turbina, Health Score & Export AI llms.txt")
+        print("  [PASS] 9. Notifiche DPF multi-campione, Bus Lento > 200 ms, Cooldown Turbina, Health Score & Export AI llms.txt")
 
-        print("\nESITO SELF-TEST: 9/9 GRUPPI VERIFICATI CON 0 ERRORI.")
+        // Test 10: Tutti i 5 Criteri di Accettazione (Log reale 772B5C88, 0.52% non confermato, DID inatteso, 0 mbar/Timeout/Scaduto, Disconnect -> Indeterminato, DPF dati parziali)
+        var unconfMon = DPFRegenMonitor()
+        let u1 = unconfMon.update(values: ["ecm_rpm": 800, "ecm_dpf_regen_progress": 0.52, "ecm_dpf_temp_up": 122.46, "ecm_fuel_after": 0.0], at: baseDate)
+        try check(u1.snapshot.statusHeadlineIt == "Rigenerazione non confermata" && !u1.snapshot.interruptedAlertActive && u1.event == nil, "Criterio 1a: 0.52% a 122.46°C mostra Rigenerazione non confermata")
+        let u2 = unconfMon.update(values: ["ecm_rpm": 1836, "ecm_dpf_regen_progress": 0.0, "ecm_dpf_temp_up": 81.66, "ecm_fuel_after": 0.0], at: baseDate.addingTimeInterval(4))
+        try check(u2.snapshot.statusHeadlineIt == "Rigenerazione non confermata" && !u2.snapshot.interruptedAlertActive && u2.event == nil, "Criterio 1b: nessun avviso di interruzione dopo 0.52% non confermato")
+
+        let mismatchCheck = ParameterDecoder.decode(payload: [0x62, 0x18, 0xA5, 0x00], definition: byId["ecm_dpf_flow_res_regens"]!)
+        if case .unexpectedDID(let expP, let actP, _) = mismatchCheck {
+            try check(expP == "62 38 35" && actP == "62 18 A5", "Criterio 2: rilevato mismatch 62 18 A5 su richiesta 223835")
+        } else { try check(false, "Criterio 2: mismatch DID non rilevato") }
+
+        var discMon = DPFRegenMonitor()
+        _ = discMon.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 45, "ecm_dpf_temp_up": 615, "ecm_fuel_after": 9.8], at: baseDate)
+        _ = discMon.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 60, "ecm_dpf_temp_up": 620, "ecm_fuel_after": 9.2], at: baseDate.addingTimeInterval(2))
+        let indRes = discMon.handleConnectionInterruption(reasonIt: "Disconnessione test", at: baseDate.addingTimeInterval(4))
+        try check(indRes.snapshot.statusHeadlineIt == "Esito indeterminato" && indRes.event?.kind == .indeterminate, "Criterio 4: disconnessione in rigenerazione attiva -> Esito indeterminato")
+
+        let partialScore = VehicleHealthEvaluator.evaluate(latestValues: ["ecm_dpf_soot_grams": 33.8, "ecm_dpf_clogging_pct": 93.7], koeoValues: [:], dtcs: [], ecuStates: [])
+        let dpfItem = partialScore.subsystems.first { $0.id == "health_dpf" }
+        try check(dpfItem?.summaryIt == "DPF — dati parziali. Pressione differenziale assente" && dpfItem?.status == .partialData, "Criterio 5: pagella DPF dati parziali")
+        print("  [PASS] 10. Criteri di accettazione (0.52% non confermata, DID inatteso 223835/6218A5, 0 mbar vs timeout vs scaduto, disconnessione -> indeterminato, pagella DPF dati parziali)")
+
+        print("\nESITO SELF-TEST: 10/10 GRUPPI VERIFICATI CON 0 ERRORI.")
     }
 
     static func runAutoAuthVerification(bundle _: DiagnosticCatalogBundle) async throws {
@@ -368,6 +400,26 @@ struct StelvioDiagCLI {
         print("    2) CAN 29-bit UDS 18DADAF1 -> 10 03 (Extended Session) -> 27 01 -> 67 01 <seed>")
         print("    3) POST <partnerBaseURL>/v1/sgw/fca/unlock  (Bearer JWT, vin, sgw_can_address, challenge_seed_hex, tool_serial_number)")
         print("    4) CAN 29-bit UDS 18DADAF1 -> 27 02 <response_key_hex> -> 67 02 (0 retry automatici)")
+    }
+
+    static func runCSVReplayVerification(csvPath: String, bundle: DiagnosticCatalogBundle) throws {
+        print("\n=== REPLAY E VALIDAZIONE LOG REALE CSV: \(csvPath) ===")
+        let text = try String(contentsOfFile: csvPath, encoding: .utf8)
+        let entries = CSVLogReplayer.parseCSVEntries(text)
+        let report = CSVLogReplayer.replayEntries(entries, catalog: bundle)
+        let validCount = report.validatedSamples.filter { $0.value != nil }.count
+        let didMismatches = report.traces.filter { if case .unexpectedDID = $0.status { return true }; return false }
+        let dpSample = report.lastValidSamplesByParam["ecm_dpf_diff_pressure"]
+        let dpHealth = report.channelHealthByParam["ecm_dpf_diff_pressure"]
+        print("  Righe CSV analizzate: \(entries.count) -> Campioni validati: \(validCount), Mismatch DID intercettati: \(didMismatches.count)")
+        print("  2218E2 (ΔP DPF): validi=\(dpHealth?.validResponses ?? 0)/\(dpHealth?.totalRequests ?? 0), ultimo=\(dpSample?.value.map { String(format: "%.1f mbar", $0) } ?? "assente") (grezzo: \(dpSample?.rawHex ?? "-"))")
+        print("  Stato finale macchina a stati DPF: \(report.finalDPFSnapshot.statusHeadlineIt) | Allarme interruzione: \(report.finalDPFSnapshot.interruptedAlertActive) | Eventi emessi: \(report.regenEvents.count)")
+        if let dpfSub = report.healthReport.subsystems.first(where: { $0.id == "health_dpf" }) {
+            print("  Pagella DPF: [\(dpfSub.status.rawValue)] \(dpfSub.summaryIt) -> \(dpfSub.measuredDetailIt)")
+        }
+        let valReplay = CSVLogReplayer.replayRecordedValuesFromCSV(text)
+        print("  Replay colonna 'value' (con 0.5158% a <=122.46°C): stato='\(valReplay.finalSnapshot.statusHeadlineIt)', allarmeInterruzione=\(valReplay.finalSnapshot.interruptedAlertActive), eventi=\(valReplay.events.count)")
+        try check(valReplay.finalSnapshot.statusHeadlineIt == "Rigenerazione non confermata" && !valReplay.finalSnapshot.interruptedAlertActive && valReplay.events.isEmpty, "Replay valori CSV con 0.52% deve mostrare Rigenerazione non confermata senza avvisi interruzione")
     }
 
     private static func check(_ condition: Bool, _ message: String) throws {

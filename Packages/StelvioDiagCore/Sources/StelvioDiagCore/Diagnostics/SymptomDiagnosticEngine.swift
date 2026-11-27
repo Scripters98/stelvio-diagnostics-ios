@@ -38,17 +38,22 @@ public struct SymptomAnalysisResult: Codable, Sendable, Equatable, Identifiable 
 public enum SymptomDiagnosticEngine {
     public static func analyze(
         variantId: String,
+        verifiedCalibrationVariantId: String? = nil,
         dtcs: [DTCRecord],
         latestValues: [String: Double],
         koeoValues: [String: Double] = [:],
+        pairedComparisons: [PairedSignalComparison] = [],
+        koeoZero: KOEODPFZeroCalibration? = nil,
         symptomFocus: String? = nil
     ) -> [SymptomAnalysisResult] {
         var results: [SymptomAnalysisResult] = []
         let codes = Set(dtcs.map { $0.code.uppercased() })
+        let effectiveVariant = verifiedCalibrationVariantId ?? variantId
+        let isCalibrationVerified = (verifiedCalibrationVariantId != nil)
 
         // 1. DPF: rigenerazioni frequenti (~50 km), durata lampo (~3 min), sosta al 20% con ~10g
         let dpIdleOrLast = latestValues["ecm_dpf_diff_pressure"]
-        let dpKoeo = koeoValues["ecm_dpf_diff_pressure"]
+        let dpKoeo = koeoZero?.offsetMbar ?? koeoValues["ecm_dpf_diff_pressure"]
         let sootG = latestValues["ecm_dpf_soot_grams"]
         let clogPct = latestValues["ecm_dpf_clogging_pct"]
         let meanDist = latestValues["ecm_dpf_mean_distance"]
@@ -58,7 +63,8 @@ public enum SymptomDiagnosticEngine {
 
         if symptomFocus == "dpf_fast_rise_50km" || codes.contains("P244B") || codes.contains("P2463") || codes.contains("P14D1") || (meanDist ?? 999) < 100 {
             results.append(analyzeDPFShortCycle(
-                variantId: variantId,
+                variantId: effectiveVariant,
+                isCalibrationVerified: isCalibrationVerified,
                 dpKoeo: dpKoeo,
                 dpCurrent: dpIdleOrLast,
                 sootG: sootG,
@@ -70,9 +76,9 @@ public enum SymptomDiagnosticEngine {
             ))
         }
 
-        // 2. Sovralimentazione insufficiente (P0299) con allineamento assoluto/relativo
+        // 2. Sovralimentazione insufficiente (P0299) con allineamento assoluto/relativo e coppie sincrone
         if symptomFocus == "p0299_underboost" || codes.contains("P0299") {
-            results.append(analyzeUnderboost(variantId: variantId, values: latestValues))
+            results.append(analyzeUnderboost(variantId: effectiveVariant, values: latestValues, pairedComparisons: pairedComparisons))
         }
 
         // 3. Pressione olio / Solenoide pompa variabile
@@ -100,6 +106,7 @@ public enum SymptomDiagnosticEngine {
 
     private static func analyzeDPFShortCycle(
         variantId: String,
+        isCalibrationVerified: Bool,
         dpKoeo: Double?,
         dpCurrent: Double?,
         sootG: Double?,
@@ -110,12 +117,31 @@ public enum SymptomDiagnosticEngine {
         flowRegens: Double?
     ) -> SymptomAnalysisResult {
         var obs: [DiagnosticObservation] = []
+        let calRuleNote = (isCalibrationVerified && variantId.contains("g142"))
+            ? "Regola verificata su calibrazione letta 10SW043727 (PFltLd_facSotMeasMax_C = 8.192, residuo PFltLd_mSotResi_CUR = 3,5–4,9 g)"
+            : "Soglie generiche 2.2 JTDm Euro 6b (identità SW 10SW043727 non ancora verificata via UDS F194)"
+
+        obs.append(DiagnosticObservation(
+            labelIt: "Stato verifica calibrazione ECU",
+            measuredValue: isCalibrationVerified ? variantId : "Identità SW non verificata",
+            expectedReference: "Verifica UDS $22 F194 / F188",
+            interpretationIt: calRuleNote
+        ))
+
+        if dpKoeo == nil && dpCurrent == nil {
+            obs.append(DiagnosticObservation(
+                labelIt: "Pressione differenziale DPF (2218E2)",
+                measuredValue: "Assente",
+                expectedReference: "0 ± 2 mbar KOEO / 3–12 mbar minimo",
+                interpretationIt: "DPF — dati parziali. Pressione differenziale assente: registrare lo zero a quadro acceso (MAR) e verificare risposta 62 18 E2."
+            ))
+        }
         if let dpKoeo {
             obs.append(DiagnosticObservation(
                 labelIt: "ΔP DPF a quadro acceso / motore spento (KOEO)",
                 measuredValue: String(format: "%.0f mbar", dpKoeo),
                 expectedReference: "0 ± 2 mbar",
-                interpretationIt: dpKoeo > 3 ? "Offset positivo anomalo a portata gas nulla: indica zero sensore errato, condensa o tubo piegato." : "Zero sensore ΔP corretto."
+                interpretationIt: abs(dpKoeo) > 3 ? "Offset anomalo a portata gas nulla: indica zero sensore errato, condensa o tubo piegato." : "Zero sensore ΔP corretto."
             ))
         }
         if let dpCurrent {
@@ -189,27 +215,48 @@ public enum SymptomDiagnosticEngine {
         )
     }
 
-    private static func analyzeUnderboost(variantId: String, values: [String: Double]) -> SymptomAnalysisResult {
-        let rpm = values["ecm_rpm"] ?? 0
+    private static func analyzeUnderboost(
+        variantId: String,
+        values: [String: Double],
+        pairedComparisons: [PairedSignalComparison] = []
+    ) -> SymptomAnalysisResult {
+        let rpm = values["ecm_rpm"] ?? values["obd_rpm_010c"] ?? 0
         let fuel = values["ecm_fuel_total"] ?? 0
         let baro = values["ecm_baro_pressure"] ?? 1000
         let reqAbs = values["ecm_boost_target"] ?? 0
         let measAbs = values["ecm_boost_measured"] ?? 0
         let reqRelBar = (reqAbs - baro) / 1000.0
         let measRelBar = (measAbs - baro) / 1000.0
-        let deltaMbar = reqAbs - measAbs
+        let mapPair = pairedComparisons.first { $0.id == "map_boost" }
+        // Se sono presenti campioni con timestamp ma lo scarto temporale supera la finestra sincrona, non usa una differenza fuorviante
+        let deltaMbar: Double = {
+            if let mapPair {
+                if let alignedDev = mapPair.deviationMeasuredMinusTarget {
+                    return -alignedDev // deficit = target - measured
+                }
+                return 0
+            }
+            return reqAbs - measAbs
+        }()
         let vgtReq = values["ecm_vgt_target"]
         let vgtMeas = values["ecm_vgt_measured"]
         let mafReq = values["ecm_maf_target"]
         let mafMeas = values["ecm_maf_measured"]
         let dp = values["ecm_dpf_diff_pressure"]
 
+        let pairNote: String = {
+            if let mapPair, mapPair.status != .aligned {
+                return mapPair.summaryIt
+            }
+            return String(format: "Deficit di sovralimentazione pari a %.0f mbar sulla medesima base assoluta (P_atm=%.0f mbar).", deltaMbar, baro)
+        }()
+
         var obs: [DiagnosticObservation] = [
             DiagnosticObservation(
                 labelIt: "Allineamento Boost a giri \(Int(rpm)) rpm / carico \(String(format: "%.1f", fuel)) mm³/ciclo",
                 measuredValue: String(format: "Mis: %.0f mbar abs (%.2f bar rel) vs Obiet: %.0f mbar abs (%.2f bar rel)", measAbs, measRelBar, reqAbs, reqRelBar),
-                expectedReference: "Scostamento a regime stabilizzato < 120 mbar",
-                interpretationIt: String(format: "Deficit di sovralimentazione pari a %.0f mbar sulla medesima base assoluta (P_atm=%.0f mbar).", deltaMbar, baro)
+                expectedReference: "Scostamento sincrono a regime stabilizzato < 120 mbar",
+                interpretationIt: pairNote
             )
         ]
 
