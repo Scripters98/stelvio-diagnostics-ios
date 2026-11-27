@@ -598,7 +598,8 @@ final class StelvioDiagCoreTests: XCTestCase {
         XCTAssertEqual(preservedValid?.value, 4.0, "Il parametro richiesto 223835 deve restare invariato a 4.0")
         let routedInt = await didDriver.lastValidSamples["ecm_dpf_interrupted_regens"]
         XCTAssertEqual(routedInt?.value, 2.0, "La risposta 62 18 A5 02 aggiorna 2218A5")
-        let flowHealth = try XCTUnwrap(await didDriver.channelHealth["ecm_dpf_flow_res_regens"])
+        let flowHealthMap = await didDriver.channelHealth
+        let flowHealth = try XCTUnwrap(flowHealthMap["ecm_dpf_flow_res_regens"])
         XCTAssertTrue(flowHealth.lastAttemptStatus?.explanationIt.contains("DID inatteso") == true)
 
         // CRITERIO 3: ΔP valido 0 mbar, timeout e lettura precedente ormai vecchia distinguibili su dashboard ed export
