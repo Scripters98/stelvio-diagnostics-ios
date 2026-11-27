@@ -14,119 +14,117 @@ struct SymptomAssistantView: View {
     ]
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("Stato Termico & Pagella Salute Stelvio (1-Tap)") {
+        List {
+            Section("Stato del veicolo") {
+                HStack {
+                    Image(systemName: viewModel.dpfRegenSnapshot.isRegenerating ? "flame.fill" : (viewModel.thermalCooldown.safeToShutdown ? "checkmark.shield" : "thermometer.high"))
+                        .foregroundStyle(viewModel.dpfRegenSnapshot.isRegenerating ? .red : (viewModel.thermalCooldown.safeToShutdown ? .green : .orange))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(viewModel.dpfRegenSnapshot.phase.labelIt).font(.subheadline.bold())
+                        Text(viewModel.thermalCooldown.headlineIt).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+
+                if let health = viewModel.healthReport {
                     HStack {
-                        Image(systemName: viewModel.dpfRegenSnapshot.isRegenerating ? "flame.fill" : (viewModel.thermalCooldown.safeToShutdown ? "checkmark.shield" : "thermometer.high"))
-                            .foregroundStyle(viewModel.dpfRegenSnapshot.isRegenerating ? .red : (viewModel.thermalCooldown.safeToShutdown ? .green : .orange))
+                        Text("Indice Salute Generale").font(.subheadline.bold())
+                        Spacer()
+                        Text("\(health.overallScore)/100")
+                            .font(.headline.monospacedDigit())
+                            .foregroundStyle(health.overallScore >= 85 ? .green : (health.overallScore >= 60 ? .orange : .red))
+                    }
+                    ForEach(health.subsystems) { sub in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(viewModel.dpfRegenSnapshot.phase.labelIt).font(.subheadline.bold())
-                            Text(viewModel.thermalCooldown.headlineIt).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-
-                    if let health = viewModel.healthReport {
-                        HStack {
-                            Text("Indice Salute Generale").font(.subheadline.bold())
-                            Spacer()
-                            Text("\(health.overallScore)/100")
-                                .font(.headline.monospacedDigit())
-                                .foregroundStyle(health.overallScore >= 85 ? .green : (health.overallScore >= 60 ? .orange : .red))
-                        }
-                        ForEach(health.subsystems) { sub in
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack {
-                                    Text(sub.nameIt).font(.caption.bold())
-                                    Spacer()
-                                    Text(sub.status.rawValue)
-                                        .font(.caption2.bold())
-                                        .foregroundStyle(sub.status == .optimal ? .green : (sub.status == .critical ? .red : .orange))
-                                }
-                                Text(sub.summaryIt).font(.caption2)
-                                Text(sub.measuredDetailIt).font(.caption2.monospaced()).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-
-                Section("Scenario Sintomatico") {
-                    Picker("Sintomo da valutare", selection: $viewModel.selectedSymptomFocus) {
-                        ForEach(scenarios, id: \.id) { s in
-                            Text(s.label).tag(s.id)
-                        }
-                    }
-                    .onChange(of: viewModel.selectedSymptomFocus) { _, _ in
-                        viewModel.runSymptomAnalysis()
-                    }
-                    Button("Ricalcola Analisi su Dati Attuali") {
-                        viewModel.runSymptomAnalysis()
-                    }
-                }
-
-                if viewModel.activeSymptomAnalyses.isEmpty {
-                    Text("Collega la centralina o avvia una registrazione di esempio per analizzare il sintomo.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(viewModel.activeSymptomAnalyses) { analysis in
-                        Section(analysis.symptomTitleIt) {
                             HStack {
-                                Image(systemName: iconFor(analysis.verdict))
-                                    .foregroundStyle(colorFor(analysis.verdict))
-                                Text(analysis.summaryIt)
-                                    .font(.subheadline)
+                                Text(sub.nameIt).font(.caption.bold())
+                                Spacer()
+                                Text(sub.status.rawValue)
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(sub.status == .optimal ? .green : (sub.status == .critical ? .red : .orange))
                             }
-
-                            if let nonConc = analysis.nonConclusiveReasonIt {
-                                Text(nonConc)
-                                    .font(.caption.bold())
-                                    .foregroundStyle(.orange)
-                            }
-
-                            ForEach(analysis.observations) { obs in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(obs.labelIt).font(.caption.bold())
-                                    Text("Rilevato: \(obs.measuredValue) · Atteso: \(obs.expectedReference)")
-                                        .font(.caption.monospaced())
-                                    Text(obs.interpretationIt)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .padding(.vertical, 2)
-                            }
-
-                            ForEach(analysis.hypotheses) { hyp in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack {
-                                        Text(hyp.titleIt).font(.subheadline.bold())
-                                        Spacer()
-                                        Text(hyp.compatibilityScore)
-                                            .font(.caption2.bold())
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(Color.blue.opacity(0.15))
-                                            .clipShape(Capsule())
-                                    }
-                                    ForEach(hyp.supportingEvidenceIt, id: \.self) { ev in
-                                        Text("• \(ev)").font(.caption)
-                                    }
-                                    Text("Prossima verifica discriminante: \(hyp.discriminatingNextCheckIt)")
-                                        .font(.caption.bold())
-                                        .foregroundStyle(.blue)
-                                    if let phys = hyp.independentPhysicalTestIt {
-                                        Text("Misura fisica indipendente: \(phys)")
-                                            .font(.caption)
-                                            .foregroundStyle(.orange)
-                                    }
-                                }
-                                .padding(.vertical, 4)
-                            }
+                            Text(sub.summaryIt).font(.caption2)
+                            Text(sub.measuredDetailIt).font(.caption2.monospaced()).foregroundStyle(.secondary)
                         }
                     }
                 }
             }
-            .navigationTitle("Assistente Diagnosi")
+
+            Section("Scenario Sintomatico") {
+                Picker("Sintomo da valutare", selection: $viewModel.selectedSymptomFocus) {
+                    ForEach(scenarios, id: \.id) { s in
+                        Text(s.label).tag(s.id)
+                    }
+                }
+                .onChange(of: viewModel.selectedSymptomFocus) { _, _ in
+                    viewModel.runSymptomAnalysis()
+                }
+                Button("Aggiorna analisi") {
+                    viewModel.runSymptomAnalysis()
+                }
+            }
+
+            if viewModel.activeSymptomAnalyses.isEmpty {
+                Text("Collega la centralina o avvia una registrazione di esempio per analizzare il sintomo.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(viewModel.activeSymptomAnalyses) { analysis in
+                    Section(analysis.symptomTitleIt) {
+                        HStack {
+                            Image(systemName: iconFor(analysis.verdict))
+                                .foregroundStyle(colorFor(analysis.verdict))
+                            Text(analysis.summaryIt)
+                                .font(.subheadline)
+                        }
+
+                        if let nonConc = analysis.nonConclusiveReasonIt {
+                            Text(nonConc)
+                                .font(.caption.bold())
+                                .foregroundStyle(.orange)
+                        }
+
+                        ForEach(analysis.observations) { obs in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(obs.labelIt).font(.caption.bold())
+                                Text("Rilevato: \(obs.measuredValue) · Atteso: \(obs.expectedReference)")
+                                    .font(.caption.monospaced())
+                                Text(obs.interpretationIt)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 2)
+                        }
+
+                        ForEach(analysis.hypotheses) { hyp in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(hyp.titleIt).font(.subheadline.bold())
+                                    Spacer()
+                                    Text(hyp.compatibilityScore)
+                                        .font(.caption2.bold())
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.blue.opacity(0.15))
+                                        .clipShape(Capsule())
+                                }
+                                ForEach(hyp.supportingEvidenceIt, id: \.self) { ev in
+                                    Text("• \(ev)").font(.caption)
+                                }
+                                Text("Prossima verifica discriminante: \(hyp.discriminatingNextCheckIt)")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.blue)
+                                if let phys = hyp.independentPhysicalTestIt {
+                                    Text("Misura fisica indipendente: \(phys)")
+                                        .font(.caption)
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+            }
         }
+        .navigationTitle("Analisi dei sintomi")
     }
 
     private func iconFor(_ v: DiagnosticVerdictKind) -> String {

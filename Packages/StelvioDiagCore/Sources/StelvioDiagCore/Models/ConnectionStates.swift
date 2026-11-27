@@ -65,6 +65,7 @@ public struct GATTVerificationReport: Codable, Sendable, Equatable {
 public enum BLEConnectionState: Codable, Sendable, Equatable {
     case disconnected
     case scanning
+    case scanFinished
     case connecting(deviceName: String)
     case discoveringServices
     case verifyingGATT
@@ -75,6 +76,7 @@ public enum BLEConnectionState: Codable, Sendable, Equatable {
     public var labelIt: String {
         switch self {
         case .disconnected: return "Disconnesso"
+        case .scanFinished: return "Ricerca completata"
         case .scanning: return "Ricerca adattatori BLE..."
         case .connecting(let name): return "Connessione a \(name)..."
         case .discoveringServices: return "Ricerca servizi GATT..."

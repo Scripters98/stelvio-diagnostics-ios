@@ -3,12 +3,14 @@ import SwiftUI
 struct ContentView: View {
     @ObservedObject var viewModel: AppViewModel
 
+    @State private var tab = 0
+
     var body: some View {
         VStack(spacing: 0) {
             if let banner = viewModel.stack.replayBannerIt {
                 HStack(spacing: 8) {
                     Image(systemName: "waveform.path.ecg.rectangle")
-                    Text(banner)
+                    Text("Replay · \(banner)")
                         .font(.caption.bold())
                         .lineLimit(2)
                     Spacer()
@@ -19,7 +21,7 @@ struct ContentView: View {
                 .foregroundStyle(.orange)
             }
 
-            if viewModel.dpfRegenSnapshot.isRegenerating {
+            if viewModel.sessionReady && viewModel.dpfRegenSnapshot.isRegenerating {
                 HStack(spacing: 8) {
                     Image(systemName: "flame.fill")
                     VStack(alignment: .leading, spacing: 1) {
@@ -34,7 +36,7 @@ struct ContentView: View {
                 .padding(.vertical, 6)
                 .background(Color.red.opacity(0.85))
                 .foregroundStyle(.white)
-            } else if !viewModel.thermalCooldown.safeToShutdown {
+            } else if viewModel.sessionReady && !viewModel.latestSamples.isEmpty && !viewModel.thermalCooldown.safeToShutdown {
                 HStack(spacing: 8) {
                     Image(systemName: "thermometer.high")
                     Text(viewModel.thermalCooldown.headlineIt)
@@ -47,37 +49,30 @@ struct ContentView: View {
                 .foregroundStyle(.orange)
             }
 
-            TabView {
-                ConnectionView(viewModel: viewModel)
-                    .tabItem {
-                        Label("Connessione", systemImage: "antenna.radiowaves.left.and.right")
+            TabView(selection: $tab) {
+                NavigationStack { ConnectionView(viewModel: viewModel) { tab = 1 } }
+                    .tabItem { Label("Veicolo", systemImage: "car") }.tag(0)
+                NavigationStack { LiveTelemetryView(viewModel: viewModel) { tab = 0 } }
+                    .tabItem { Label("Misure", systemImage: "waveform.path.ecg") }.tag(1)
+                NavigationStack {
+                    List {
+                        NavigationLink { ModulesDTCView(viewModel: viewModel) } label: {
+                            Label("Centraline e guasti", systemImage: "cpu")
+                        }
+                        NavigationLink { SymptomAssistantView(viewModel: viewModel) } label: {
+                            Label("Analisi dei sintomi", systemImage: "stethoscope")
+                        }
+                        NavigationLink { GovernanceView(viewModel: viewModel) } label: {
+                            Label("Adattamenti e PROXI", systemImage: "wrench.and.screwdriver")
+                        }
                     }
-
-                ModulesDTCView(viewModel: viewModel)
-                    .tabItem {
-                        Label("Centraline", systemImage: "cpu")
-                    }
-
-                LiveTelemetryView(viewModel: viewModel)
-                    .tabItem {
-                        Label("Dati Live", systemImage: "chart.xyaxis.line")
-                    }
-
-                SymptomAssistantView(viewModel: viewModel)
-                    .tabItem {
-                        Label("Diagnosi", systemImage: "stethoscope")
-                    }
-
-                GovernanceView(viewModel: viewModel)
-                    .tabItem {
-                        Label("PROXI/SGW", systemImage: "lock.shield")
-                    }
-
-                SessionsReportsView(viewModel: viewModel)
-                    .tabItem {
-                        Label("Report", systemImage: "doc.text.magnifyingglass")
-                    }
+                    .navigationTitle("Diagnosi")
+                }
+                .tabItem { Label("Diagnosi", systemImage: "stethoscope") }.tag(2)
+                NavigationStack { SessionsReportsView(viewModel: viewModel) }
+                    .tabItem { Label("Sessioni", systemImage: "tray.full") }.tag(3)
             }
+            .tint(Color("InstrumentAccent"))
         }
     }
 }

@@ -4,6 +4,46 @@ import StelvioDiagCore
 
 @MainActor
 final class StelvioDiagAppTests: XCTestCase {
+    func testDiscoveryCanRunAgainAfterDisconnect() async throws {
+        let template = try XCTUnwrap(try CatalogLoader.loadBundledCatalog().replaySessions.first)
+        let transport = ReplayTransport(template: template)
+        let vm = AppViewModel(makeBLETransport: { transport })
+        for _ in 0..<2 {
+            vm.startBLEScan()
+            for _ in 0..<150 where vm.discoveredAdapters.isEmpty {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let adapter = try XCTUnwrap(vm.discoveredAdapters.first)
+            vm.connectRealAdapter(adapter)
+            for _ in 0..<150 where !vm.sessionReady {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertTrue(vm.sessionReady)
+            vm.disconnect()
+            for _ in 0..<150 where vm.closingSession {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertFalse(vm.sessionReady)
+            XCTAssertTrue(vm.discoveredAdapters.isEmpty)
+        }
+    }
+
+    func testSelectAllPersistAndClear() throws {
+        let suite = UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let vm = AppViewModel(preferences: preferences)
+        let catalog = try XCTUnwrap(vm.catalog)
+        vm.setParameterSelection(Set(catalog.parameters.map(\.id)))
+        XCTAssertEqual(vm.selectedParameterIds, Set(catalog.verifiedParameters.map(\.id)))
+        XCTAssertEqual(vm.selectedParameters.count, catalog.verifiedParameters.count)
+        XCTAssertEqual(AppViewModel(preferences: preferences).selectedParameterIds, vm.selectedParameterIds)
+        vm.setParameterSelection([])
+        XCTAssertTrue(AppViewModel(preferences: preferences).selectedParameterIds.isEmpty)
+        vm.togglePolling()
+        XCTAssertFalse(vm.isPolling)
+    }
+
     func testAppViewModelInitializesAndRunsReplayReportFlow() async throws {
         let vm = AppViewModel()
         let bundle = try XCTUnwrap(vm.catalog)

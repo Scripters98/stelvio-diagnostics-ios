@@ -42,6 +42,10 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
     private var interCommandGuardMs: Double = 10.0
     private var lastCommandCompletionTime: Date = .distantPast
     private var userInitiatedDisconnect: Bool = false
+    private var scanDeadline: DispatchWorkItem?
+    private var connectionDeadline: DispatchWorkItem?
+    private var searchedAllServices = false
+    private var gattReady = false
     private var reconnectAttempt: Int = 0
     private var reconnectWorkItem: DispatchWorkItem?
 
@@ -79,6 +83,15 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
                     return
                 }
                 self.discoveredById.removeAll()
+                self.discCont.yield([])
+                self.scanDeadline?.cancel()
+                let endScan = DispatchWorkItem { [weak self] in
+                    guard let self, centralManager.isScanning else { return }
+                    centralManager.stopScan()
+                    bleCont.yield(.scanFinished)
+                }
+                self.scanDeadline = endScan
+                self.queue.asyncAfter(deadline: .now() + 12, execute: endScan)
                 self.bleCont.yield(.scanning)
                 self.centralManager.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
                 cont.resume()
@@ -107,32 +120,63 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
                 self.reconnectAttempt = 0
                 self.lastTargetAdapterId = adapterId
 
+                self.scanDeadline?.cancel()
                 self.centralManager.stopScan()
                 self.connectContinuation = cont
                 self.activePeripheral = peripheral
                 peripheral.delegate = self
                 let displayName = peripheral.name ?? "KONNWEI BLE"
                 self.bleCont.yield(.connecting(deviceName: displayName))
-                self.centralManager.connect(peripheral, options: nil)
+                self.beginConnection(peripheral)
             }
         }
     }
 
     public func disconnect() async {
-        queue.async {
-            self.userInitiatedDisconnect = true
-            self.reconnectWorkItem?.cancel()
-            self.reconnectWorkItem = nil
-            self.reconnectAttempt = 0
-            if let peripheral = self.activePeripheral {
-                self.centralManager.cancelPeripheralConnection(peripheral)
+        await withCheckedContinuation { done in
+            queue.async {
+                self.scanDeadline?.cancel()
+                self.userInitiatedDisconnect = true
+                self.reconnectWorkItem?.cancel()
+                self.reconnectWorkItem = nil
+                self.reconnectAttempt = 0
+                if self.centralManager.isScanning { self.centralManager.stopScan() }
+                if let peripheral = self.activePeripheral {
+                    self.centralManager.cancelPeripheralConnection(peripheral)
+                }
+                self.cleanupConnection(notifyDisconnected: true)
+                done.resume()
             }
-            self.cleanupConnection(notifyDisconnected: true)
         }
     }
 
+    private func beginConnection(_ peripheral: CBPeripheral) {
+        searchedAllServices = false
+        connectionDeadline?.cancel()
+        let deadline = DispatchWorkItem { [weak self] in
+            self?.failConnection("L’adattatore non ha completato il collegamento Bluetooth entro 15 secondi.")
+        }
+        connectionDeadline = deadline
+        queue.asyncAfter(deadline: .now() + 15, execute: deadline)
+        centralManager.connect(peripheral, options: nil)
+    }
+
+    private func failConnection(_ reason: String) {
+        if let pending = connectContinuation {
+            connectContinuation = nil
+            pending.resume(throwing: TransportError.gattVerificationFailed(reason))
+        }
+        if let peripheral = activePeripheral {
+            centralManager.cancelPeripheralConnection(peripheral)
+        }
+        activePeripheral = nil
+        cleanupConnection(notifyDisconnected: false)
+        bleCont.yield(.failed(reason))
+    }
+
     public func sendCommand(_ command: String, timeoutSec: Double) async throws -> String {
-        try await withCheckedThrowingContinuation { cont in
+        try Task.checkCancellation()
+        return try await withCheckedThrowingContinuation { cont in
             queue.async {
                 let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
                 let item = QueuedCommand(command: trimmed, timeoutSec: timeoutSec, continuation: cont)
@@ -217,6 +261,8 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
     }
 
     private func cleanupConnection(notifyDisconnected: Bool) {
+        connectionDeadline?.cancel()
+        gattReady = false
         writeCharacteristic = nil
         notifyCharacteristic = nil
         if userInitiatedDisconnect {
@@ -268,7 +314,7 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
             guard let self, !self.userInitiatedDisconnect else { return }
             self.activePeripheral = peripheral
             peripheral.delegate = self
-            self.centralManager.connect(peripheral, options: nil)
+            self.beginConnection(peripheral)
         }
         reconnectWorkItem = work
         queue.asyncAfter(deadline: .now() + delay, execute: work)
@@ -326,29 +372,31 @@ extension CoreBluetoothELMTransport: CBCentralManagerDelegate {
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        reconnectAttempt = 0
+        guard peripheral === activePeripheral else { return }
         bleCont.yield(.discoveringServices)
         let uuids = GATTProfileRegistry.scanServiceUUIDStrings.map { CBUUID(string: $0) }
         peripheral.discoverServices(uuids)
     }
 
     public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        guard peripheral === activePeripheral else { return }
         let reason = error?.localizedDescription ?? "Connessione rifiutata dalla periferica"
-        if let pending = connectContinuation {
-            connectContinuation = nil
-            bleCont.yield(.failed(reason))
-            pending.resume(throwing: TransportError.gattVerificationFailed(reason))
+        if connectContinuation != nil {
+            failConnection(reason)
         } else {
+            connectionDeadline?.cancel()
             scheduleAutomaticReconnect(reason: reason)
         }
     }
 
     public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        guard peripheral === activePeripheral else { return }
         let reason = error?.localizedDescription ?? "Collegamento BLE interrotto"
         cleanupConnection(notifyDisconnected: false)
         if userInitiatedDisconnect {
             bleCont.yield(.disconnected)
         } else {
+            connectionDeadline?.cancel()
             scheduleAutomaticReconnect(reason: reason)
         }
     }
@@ -356,14 +404,18 @@ extension CoreBluetoothELMTransport: CBCentralManagerDelegate {
 
 extension CoreBluetoothELMTransport: CBPeripheralDelegate {
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard peripheral === activePeripheral else { return }
         if let error {
-            bleCont.yield(.failed(error.localizedDescription))
-            connectContinuation?.resume(throwing: TransportError.gattVerificationFailed(error.localizedDescription))
-            connectContinuation = nil
+            failConnection(error.localizedDescription)
             return
         }
         guard let services = peripheral.services, !services.isEmpty else {
-            peripheral.discoverServices(nil)
+            if searchedAllServices {
+                failConnection("Nessun servizio Bluetooth compatibile rilevato.")
+            } else {
+                searchedAllServices = true
+                peripheral.discoverServices(nil)
+            }
             return
         }
         bleCont.yield(.verifyingGATT)
@@ -373,60 +425,54 @@ extension CoreBluetoothELMTransport: CBPeripheralDelegate {
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
-        guard error == nil, let chars = service.characteristics else { return }
-        let serviceStr = service.uuid.uuidString.uppercased()
-        let profile = GATTProfileRegistry.knownProfiles.first {
-            serviceStr.contains($0.serviceUUID.uppercased())
+        guard peripheral === activePeripheral, !gattReady, notifyCharacteristic == nil,
+              error == nil, let chars = service.characteristics else { return }
+        let profile = GATTProfileRegistry.knownProfiles.first { service.uuid.uuidString.uppercased().contains($0.serviceUUID.uppercased()) }
+        guard let rx = chars.first(where: { char in
+            (char.properties.contains(.notify) || char.properties.contains(.indicate)) &&
+                (profile.map { char.uuid.uuidString.uppercased().contains($0.notifyCharacteristicUUID.uppercased()) } ?? true)
+        }), let tx = chars.first(where: { char in
+            (char.properties.contains(.write) || char.properties.contains(.writeWithoutResponse)) &&
+                (profile.map { char.uuid.uuidString.uppercased().contains($0.writeCharacteristicUUID.uppercased()) } ?? true)
+        }) else { return }
+        notifyCharacteristic = rx
+        writeCharacteristic = tx
+        peripheral.setNotifyValue(true, for: rx)
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor rx: CBCharacteristic, error: Error?) {
+        guard peripheral === activePeripheral, rx === notifyCharacteristic, !gattReady,
+              let tx = writeCharacteristic, let service = rx.service else { return }
+        guard error == nil, rx.isNotifying else {
+            failConnection(error?.localizedDescription ?? "L’adattatore non ha attivato le notifiche Bluetooth.")
+            return
         }
-
-        for char in chars {
-            let uuidStr = char.uuid.uuidString.uppercased()
-            let supportsNotify = char.properties.contains(.notify) || char.properties.contains(.indicate)
-            let supportsWrite = char.properties.contains(.writeWithoutResponse) || char.properties.contains(.write)
-
-            if let profile {
-                if uuidStr.contains(profile.notifyCharacteristicUUID.uppercased()) && supportsNotify {
-                    notifyCharacteristic = char
-                    peripheral.setNotifyValue(true, for: char)
-                }
-                if uuidStr.contains(profile.writeCharacteristicUUID.uppercased()) && supportsWrite {
-                    writeCharacteristic = char
-                }
-            } else {
-                if notifyCharacteristic == nil && supportsNotify {
-                    notifyCharacteristic = char
-                    peripheral.setNotifyValue(true, for: char)
-                }
-                if writeCharacteristic == nil && supportsWrite {
-                    writeCharacteristic = char
-                }
-            }
-        }
-
-        if let rx = notifyCharacteristic, let tx = writeCharacteristic {
-            activeWriteType = tx.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
-            maxWriteLength = peripheral.maximumWriteValueLength(for: activeWriteType)
-            let report = GATTVerificationReport(
-                peripheralName: peripheral.name ?? "KONNWEI BLE",
-                peripheralIdentifier: peripheral.identifier.uuidString,
-                profileName: profile?.name ?? "Profilo UART BLE generico",
-                serviceUUID: service.uuid.uuidString,
-                notifyCharacteristicUUID: rx.uuid.uuidString,
-                notifySupportsNotify: true,
-                writeCharacteristicUUID: tx.uuid.uuidString,
-                writeTypeDescription: activeWriteType == .withoutResponse ? ".withoutResponse" : ".withResponse",
-                maxWriteLength: maxWriteLength
-            )
-            bleCont.yield(.connected(report))
-            if let pending = connectContinuation {
-                connectContinuation = nil
-                pending.resume(returning: report)
-            }
+        let profile = GATTProfileRegistry.knownProfiles.first { service.uuid.uuidString.uppercased().contains($0.serviceUUID.uppercased()) }
+        gattReady = true
+        reconnectAttempt = 0
+        connectionDeadline?.cancel()
+        activeWriteType = tx.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
+        maxWriteLength = peripheral.maximumWriteValueLength(for: activeWriteType)
+        let report = GATTVerificationReport(
+            peripheralName: peripheral.name ?? "KONNWEI BLE",
+            peripheralIdentifier: peripheral.identifier.uuidString,
+            profileName: profile?.name ?? "Profilo UART BLE generico",
+            serviceUUID: service.uuid.uuidString,
+            notifyCharacteristicUUID: rx.uuid.uuidString,
+            notifySupportsNotify: true,
+            writeCharacteristicUUID: tx.uuid.uuidString,
+            writeTypeDescription: activeWriteType == .withoutResponse ? ".withoutResponse" : ".withResponse",
+            maxWriteLength: maxWriteLength
+        )
+        bleCont.yield(.connected(report))
+        if let pending = connectContinuation {
+            connectContinuation = nil
+            pending.resume(returning: report)
         }
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard error == nil, let data = characteristic.value else { return }
+        guard peripheral === activePeripheral, characteristic === notifyCharacteristic, error == nil, let data = characteristic.value else { return }
         let chunk = String(decoding: data, as: UTF8.self)
         responseBuffer.append(chunk)
         if responseBuffer.contains(">") {

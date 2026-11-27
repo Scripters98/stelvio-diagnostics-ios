@@ -74,6 +74,7 @@ jobs:
             -scheme StelvioDiag \
             -configuration Debug \
             -destination "platform=iOS Simulator,id=$SIM_ID" \
+            -parallel-testing-enabled NO \
             -resultBundlePath "$RUNNER_TEMP/StelvioDiagTests.xcresult" \
             CODE_SIGNING_ALLOWED=NO \
             test
@@ -85,4 +86,17 @@ jobs:
           name: StelvioDiag-simulator-tests
           path: ${{ runner.temp }}/StelvioDiagTests.xcresult
           if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Esporta le schermate del test mobile
+        if: success()
+        run: |
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/StelvioDiagTests.xcresult" --output-path "$RUNNER_TEMP/mobile-screens"
+
+      - name: Conserva le schermate del test mobile
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: StelvioDiag-mobile-screens
+          path: ${{ runner.temp }}/mobile-screens
           retention-days: 7

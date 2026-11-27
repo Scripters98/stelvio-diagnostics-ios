@@ -73,26 +73,12 @@ final class AppViewModel: ObservableObject {
     @Published var catalog: DiagnosticCatalogBundle?
     @Published var catalogLoadError: String?
 
-    @Published var selectedParameterIds: Set<String> = [
-        "ecm_rpm",
-        "ecm_coolant_temp",
-        "ecm_voltage_internal",
-        "ecm_boost_target",
-        "ecm_boost_measured",
-        "ecm_baro_pressure",
-        "ecm_rail_target",
-        "ecm_rail_measured",
-        "ecm_dpf_diff_pressure",
-        "ecm_dpf_clogging_pct",
-        "ecm_dpf_soot_grams",
-        "ecm_egr_target",
-        "ecm_egr_measured"
-    ]
-    @Published var showCandidateVariables: Bool = false
-    @Published var selectedTelemetryPreset: TelemetryPreset = .defaultStelvio
+    @Published private(set) var selectedParameterIds = TelemetryPreset.defaultStelvio.parameterIds
+    @Published private(set) var preparingSession = false
+    @Published private(set) var closingSession = false
+    @Published private(set) var scanningDTCs = false
     @Published var pollingScheduleMode: PollingScheduleMode = .priorityOptimized
     @Published var useFrameCountOptimization: Bool = true
-    @Published var parameterSearchText: String = ""
 
     @Published var supportedStandardPIDs: Set<String> = []
     @Published var dtcs: [DTCRecord] = []
@@ -107,6 +93,7 @@ final class AppViewModel: ObservableObject {
     @Published var isPolling: Bool = false
     @Published var isRecording: Bool = false
     @Published var sessionMarkers: [ReplayMarker] = []
+    @Published var saveStatus: String?
     @Published var savedSessions: [RecordedSession] = []
     @Published var activeSymptomAnalyses: [SymptomAnalysisResult] = []
     @Published var selectedSymptomFocus: String = "dpf_fast_rise_50km"
@@ -154,7 +141,10 @@ final class AppViewModel: ObservableObject {
     @Published var regenEventsLog: [String] = []
     @Published var aiClipboardConfirmationIt: String?
 
-    private let bleTransport = CoreBluetoothELMTransport()
+    private let preferences: UserDefaults
+    private var awaitingBluetooth = false
+    private let makeBLETransport: () -> DiagnosticTransportProtocol
+    private lazy var bleTransport = makeBLETransport()
     private var activeTransport: DiagnosticTransportProtocol?
     private var driver: ELM327SessionDriver?
     private let sessionStore = LocalSessionStore()
@@ -164,6 +154,8 @@ final class AppViewModel: ObservableObject {
     private let adaptationService = AdaptationService()
     private let proxiService = ProxiAlignmentService()
 
+    private var setupTask: Task<Void, Never>?
+    private var dtcTask: Task<Void, Never>?
     private var pollingTask: Task<Void, Never>?
     private var sessionStartDate: Date = Date()
     private var pollCycleIndex: Int = 0
@@ -171,25 +163,39 @@ final class AppViewModel: ObservableObject {
     private var streamTasks: [Task<Void, Never>] = []
     private let activeDiagService = ActiveDiagnosticsService()
 
-    init() {
+    init(preferences: UserDefaults = .standard, makeBLETransport: @escaping () -> DiagnosticTransportProtocol = { CoreBluetoothELMTransport() }) {
+        self.makeBLETransport = makeBLETransport
+        self.preferences = preferences
+        if let stored = preferences.stringArray(forKey: "telemetrySelection") { selectedParameterIds = Set(stored) }
         loadCatalogAndSessions()
-        observeBLEStreams(from: bleTransport)
         evaluateGovernance()
         IOSRegenNotificationManager.shared.setKeepScreenAwake(keepScreenAwake)
-        Task {
-            _ = await IOSRegenNotificationManager.shared.requestAuthorizationIfNeeded()
-        }
     }
 
     func applyPreset(_ preset: TelemetryPreset) {
-        selectedTelemetryPreset = preset
-        selectedParameterIds = preset.parameterIds
+        setParameterSelection(preset.parameterIds)
+    }
+
+    var selectedParameters: [ParameterDefinition] {
+        (catalog?.verifiedParameters ?? []).filter { selectedParameterIds.contains($0.id) }
+    }
+
+    func setParameterSelection(_ ids: Set<String>) {
+        let allowed = Set((catalog?.verifiedParameters ?? []).map(\.id))
+        selectedParameterIds = ids.intersection(allowed)
+        preferences.set(selectedParameterIds.sorted(), forKey: "telemetrySelection")
+        if selectedParameterIds.isEmpty { stopPolling() }
+    }
+
+    var sessionReady: Bool {
+        stack.bleConnection.isConnected && stack.elmInterpreter.isUsable && !preparingSession && !closingSession
     }
 
     private func loadCatalogAndSessions() {
         do {
             let bundle = try CatalogLoader.loadBundledCatalog()
             self.catalog = bundle
+            setParameterSelection(selectedParameterIds)
             self.stack.ecuStates = bundle.modules.map {
                 ECUCommunicationState(
                     moduleId: $0.id,
@@ -212,119 +218,192 @@ final class AppViewModel: ObservableObject {
     }
 
     private func observeBLEStreams(from transport: DiagnosticTransportProtocol) {
-        streamTasks.forEach { $0.cancel() }
-        streamTasks.removeAll()
-
         streamTasks.append(Task { [weak self] in
             for await state in transport.phoneBluetoothStream {
-                self?.stack.phoneBluetooth = state
+                guard let self else { return }
+                stack.phoneBluetooth = state
+                if awaitingBluetooth, state != .unknown, state != .resetting {
+                    awaitingBluetooth = false
+                    if state.isReady { scanNearby() }
+                    else { stack.bleConnection = .failed(state.labelIt) }
+                }
             }
         })
         streamTasks.append(Task { [weak self] in
             for await state in transport.bleStateStream {
-                self?.stack.bleConnection = state
-                if case .connected(let report) = state {
-                    self?.gattReport = report
+                guard let self, activeTransport != nil, !stack.isReplayMode, !closingSession else { continue }
+                if state == .disconnected && (awaitingBluetooth || (stack.bleConnection == .scanning && stack.phoneBluetooth.isReady)) { continue }
+                stack.bleConnection = state
+                switch state {
+                case .connected(let report):
+                    if driver == nil {
+                        gattReport = report
+                        prepareSession(transport: transport, replay: nil)
+                    }
+                case .failed, .disconnected, .reconnecting:
+                    invalidateDriver()
+                default:
+                    break
                 }
             }
         })
         streamTasks.append(Task { [weak self] in
             for await devices in transport.discoveredAdaptersStream {
-                self?.discoveredAdapters = devices
+                guard let self, activeTransport != nil, !stack.isReplayMode else { continue }
+                discoveredAdapters = devices
             }
         })
     }
 
-    // MARK: - Connessione BLE Reale
-    func startBLEScan() {
-        stack.isReplayMode = false
-        stack.replayBannerIt = nil
+    private func invalidateDriver() {
+        setupTask?.cancel()
+        dtcTask?.cancel()
+        scanningDTCs = false
+        stopPolling()
+        driver = nil
+        preparingSession = false
+        stack.elmInterpreter = .uninitialized
+        for index in stack.ecuStates.indices {
+            stack.ecuStates[index].status = .notProbed
+            stack.ecuStates[index].identity = nil
+            stack.ecuStates[index].averageLatencyMs = nil
+            stack.ecuStates[index].failureReasonIt = nil
+        }
+    }
+
+    private func beginSession() {
+        invalidateDriver()
         activeReplayTemplate = nil
+        gattReport = nil
+        latestSamples = [:]
+        saveStatus = nil
+        sampleHistory = []
+        sessionMarkers = []
+        channelHealth = [:]
+        supportedStandardPIDs = []
+        dtcs = []
+        imaRecords = []
+        flightRecorder = nil
+        busTimingSnapshot = nil
+        activeSymptomAnalyses = []
+        healthReport = nil
+        dpfRegenMonitor.reset()
+        dpfRegenSnapshot = DPFRegenSnapshot()
+        thermalCooldown = ThermalShutdownAdvisor.evaluate(values: [:], isRegenerating: false)
+        regenEventsLog = []
+        sessionStartDate = Date()
+        evaluateGovernance()
+    }
+
+    func startBLEScan() {
+        guard !closingSession, !stack.isReplayMode else { return }
+        switch stack.bleConnection {
+        case .disconnected, .scanFinished, .failed: break
+        default: return
+        }
+        discoveredAdapters = []
         activeTransport = bleTransport
-        observeBLEStreams(from: bleTransport)
-        Task {
+        stack.bleConnection = .scanning
+        if streamTasks.isEmpty { observeBLEStreams(from: bleTransport) }
+        if stack.phoneBluetooth == .unknown || stack.phoneBluetooth == .resetting {
+            awaitingBluetooth = true
+        } else {
+            scanNearby()
+        }
+    }
+
+    private func scanNearby() {
+        setupTask = Task {
             do {
                 try await bleTransport.startScanning()
             } catch {
+                guard !Task.isCancelled else { return }
                 stack.bleConnection = .failed(error.localizedDescription)
             }
         }
     }
 
     func connectRealAdapter(_ adapter: DiscoveredAdapter) {
-        stack.isReplayMode = false
-        stack.replayBannerIt = nil
-        activeTransport = bleTransport
-        Task {
+        guard !closingSession, !stack.isReplayMode, discoveredAdapters.contains(where: { $0.id == adapter.id }) else { return }
+        switch stack.bleConnection {
+        case .scanning, .scanFinished: break
+        default: return
+        }
+        beginSession()
+        stack.bleConnection = .connecting(deviceName: adapter.name)
+        setupTask = Task {
             do {
-                let report = try await bleTransport.connect(adapterId: adapter.id)
-                self.gattReport = report
-                dpfRegenMonitor.reset()
-                regenEventsLog.removeAll()
-                let drv = ELM327SessionDriver(transport: bleTransport, timingProfile: busTimingProfile)
-                self.driver = drv
-                let elm = try await drv.initializeELM()
-                self.stack.elmInterpreter = elm
-                self.supportedStandardPIDs = (try? await drv.querySupportedOBDPIDs()) ?? []
-                if let modules = catalog?.modules {
-                    self.stack.ecuStates = await drv.probeModules(modules)
-                }
-                if let dtcCat = catalog?.dtcs {
-                    self.dtcs = (try? await drv.readDTCs(catalog: dtcCat)) ?? []
-                }
-                await refreshDeepECUData(driver: drv)
-                self.busTimingSnapshot = await drv.currentBusTimingSnapshot(activeChannelCount: selectedParameterIds.count)
-                evaluateGovernance()
-                runSymptomAnalysis()
+                _ = try await bleTransport.connect(adapterId: adapter.id)
             } catch {
-                stack.elmInterpreter = .error(error.localizedDescription)
+                guard !Task.isCancelled else { return }
+                stack.bleConnection = .failed(error.localizedDescription)
             }
         }
     }
 
     // MARK: - Modalità Esempio / Replay
     func activateReplaySession(_ template: ReplaySessionTemplate) {
-        stopPolling()
+        guard !closingSession else { return }
+        switch stack.bleConnection {
+        case .disconnected, .failed, .scanFinished: break
+        default: return
+        }
+        beginSession()
         let replay = ReplayTransport(template: template)
         activeTransport = replay
-        observeBLEStreams(from: replay)
         activeReplayTemplate = template
         replayProgressIndex = 0
         stack.isReplayMode = true
-        stack.replayBannerIt = "MODALITÀ ESEMPIO (REPLAY OFFLINE): \(template.titleIt)"
-        vehicleModelYear = template.vehicleProfile.modelYear
-        localVIN = template.vehicleProfile.vin
-        selectedVariantId = template.vehicleProfile.variantId
+        stack.replayBannerIt = template.titleIt
+        stack.bleConnection = .connecting(deviceName: template.titleIt)
         selectedSymptomFocus = template.scenarioTag
+        prepareSession(transport: replay, replay: template)
+    }
 
-        Task {
+    private func prepareSession(transport: DiagnosticTransportProtocol, replay template: ReplaySessionTemplate?) {
+        preparingSession = true
+        let drv = ELM327SessionDriver(transport: transport, timingProfile: busTimingProfile)
+        driver = drv
+        stack.elmInterpreter = .resetting
+        setupTask = Task {
+            defer { if !Task.isCancelled { preparingSession = false } }
             do {
-                _ = try await replay.startScanning()
-                let report = try await replay.connect(adapterId: "REPLAY-\(template.id)")
-                self.gattReport = report
-                dpfRegenMonitor.reset()
-                regenEventsLog.removeAll()
-                let drv = ELM327SessionDriver(transport: replay, timingProfile: busTimingProfile)
-                self.driver = drv
-                self.stack.elmInterpreter = try await drv.initializeELM()
-                self.supportedStandardPIDs = (try? await drv.querySupportedOBDPIDs()) ?? []
+                if let template {
+                    try await transport.startScanning()
+                    let report = try await transport.connect(adapterId: "REPLAY-\(template.id)")
+                    try Task.checkCancellation()
+                    gattReport = report
+                    stack.bleConnection = .connected(report)
+                }
+                let elm = try await drv.initializeELM()
+                try Task.checkCancellation()
+                stack.elmInterpreter = elm
+                let pids = (try? await drv.querySupportedOBDPIDs()) ?? []
+                try Task.checkCancellation()
+                supportedStandardPIDs = pids
                 if let modules = catalog?.modules {
-                    self.stack.ecuStates = await drv.probeModules(modules)
+                    let states = await drv.probeModules(modules)
+                    try Task.checkCancellation()
+                    stack.ecuStates = states
                 }
-                if let dtcCat = catalog?.dtcs {
-                    self.dtcs = try await drv.readDTCs(catalog: dtcCat)
+                if let definitions = catalog?.dtcs {
+                    let records = (try? await drv.readDTCs(catalog: definitions)) ?? []
+                    try Task.checkCancellation()
+                    dtcs = records
                 }
-                self.sessionMarkers = template.markers
-                self.sampleHistory.removeAll()
-                self.latestSamples.removeAll()
-                self.sessionStartDate = Date()
-
-                await stepReplayAllFrames(replay: replay, driver: drv, template: template)
+                if let template, let replay = transport as? ReplayTransport {
+                    sessionMarkers = template.markers
+                    await stepReplayAllFrames(replay: replay, driver: drv, template: template)
+                }
+                try Task.checkCancellation()
                 await refreshDeepECUData(driver: drv)
-                self.busTimingSnapshot = await drv.currentBusTimingSnapshot(activeChannelCount: selectedParameterIds.count)
+                let timing = await drv.currentBusTimingSnapshot(activeChannelCount: selectedParameterIds.count)
+                try Task.checkCancellation()
+                busTimingSnapshot = timing
                 evaluateGovernance()
                 runSymptomAnalysis()
             } catch {
+                guard !Task.isCancelled else { return }
                 stack.elmInterpreter = .error(error.localizedDescription)
             }
         }
@@ -336,14 +415,23 @@ final class AppViewModel: ObservableObject {
         if let v2 = latestSamples["ecm_inj_corr_2"]?.value { corrMap[2] = v2 }
         if let v3 = latestSamples["ecm_inj_corr_3"]?.value { corrMap[3] = v3 }
         if let v4 = latestSamples["ecm_inj_corr_4"]?.value { corrMap[4] = v4 }
-        self.imaRecords = await ECUDeepInspectionService.readInjectorIMACodes(driver: drv, latestCorrections: corrMap)
-        self.flightRecorder = await ECUDeepInspectionService.readFlightRecorder(driver: drv)
+        let records = await ECUDeepInspectionService.readInjectorIMACodes(driver: drv, latestCorrections: corrMap)
+        guard !Task.isCancelled else { return }
+        let recorder = await ECUDeepInspectionService.readFlightRecorder(driver: drv)
+        guard !Task.isCancelled else { return }
+        imaRecords = records
+        flightRecorder = recorder
     }
 
     func scanAllECUDTCs() {
         guard let drv = driver, let modules = catalog?.modules, let dtcCat = catalog?.dtcs else { return }
-        Task {
-            self.dtcs = await drv.scanAllModulesDTCs(modules: modules, catalog: dtcCat)
+        guard sessionReady, !isPolling, !scanningDTCs else { return }
+        scanningDTCs = true
+        dtcTask = Task {
+            let records = await drv.scanAllModulesDTCs(modules: modules, catalog: dtcCat)
+            guard !Task.isCancelled else { return }
+            dtcs = records
+            scanningDTCs = false
         }
     }
 
@@ -403,24 +491,33 @@ final class AppViewModel: ObservableObject {
             replayProgressIndex = idx
             await replay.setFrameIndex(idx)
             let samples = await driver.pollParameters(paramsToRead, sessionStart: sessionStartDate, totalChannelCount: paramsToRead.count)
+            guard !Task.isCancelled else { return }
             for s in samples {
                 latestSamples[s.parameterId] = s
                 sampleHistory.append(s)
             }
             updateDPFRegenAndThermalState(at: Date().addingTimeInterval(template.frames[idx].timestampOffsetSec), addMarkerOnTransition: false)
         }
-        self.channelHealth = await driver.channelHealth
-        self.busTimingSnapshot = await driver.currentBusTimingSnapshot(activeChannelCount: paramsToRead.count)
+        let health = await driver.channelHealth
+        guard !Task.isCancelled else { return }
+        channelHealth = health
     }
 
     func disconnect() {
-        stopPolling()
+        guard !closingSession else { return }
+        awaitingBluetooth = false
+        closingSession = true
+        invalidateDriver()
+        let transport = activeTransport
+        activeTransport = nil
+        discoveredAdapters = []
+        stack.bleConnection = .disconnected
+        stack.isReplayMode = false
+        stack.replayBannerIt = nil
         Task {
-            await activeTransport?.disconnect()
-            stack.bleConnection = .disconnected
-            stack.elmInterpreter = .uninitialized
-            stack.isReplayMode = false
-            stack.replayBannerIt = nil
+            await transport?.stopScanning()
+            await transport?.disconnect()
+            closingSession = false
         }
     }
 
@@ -434,13 +531,16 @@ final class AppViewModel: ObservableObject {
     }
 
     func startPolling() {
-        guard let driver, let catalog else { return }
+        guard let driver, sessionReady, !selectedParameterIds.isEmpty, !isPolling, !scanningDTCs else { return }
         isPolling = true
-        sessionStartDate = Date()
+        if !stack.isReplayMode && enableRegenNotifications {
+            Task { _ = await IOSRegenNotificationManager.shared.requestAuthorizationIfNeeded() }
+        }
+        if sampleHistory.isEmpty { sessionStartDate = Date() }
         pollCycleIndex = 0
-        let selected = catalog.parameters.filter { selectedParameterIds.contains($0.id) }
         pollingTask = Task {
             while !Task.isCancelled && isPolling {
+                let selected = selectedParameters
                 let batch = await driver.pollParameters(
                     selected,
                     sessionStart: sessionStartDate,
@@ -449,6 +549,7 @@ final class AppViewModel: ObservableObject {
                     scheduleMode: pollingScheduleMode,
                     useFrameCountOptimization: useFrameCountOptimization
                 )
+                guard !Task.isCancelled else { return }
                 pollCycleIndex += 1
                 for s in batch {
                     latestSamples[s.parameterId] = s
@@ -468,14 +569,16 @@ final class AppViewModel: ObservableObject {
 
     func stopPolling() {
         isPolling = false
+        isRecording = false
         pollingTask?.cancel()
         pollingTask = nil
     }
 
     func toggleRecording() {
+        guard sessionReady, !scanningDTCs, !selectedParameterIds.isEmpty else { return }
         isRecording.toggle()
         if isRecording {
-            sessionStartDate = Date()
+            if sampleHistory.isEmpty { sessionStartDate = Date() }
             if !isPolling && !stack.isReplayMode {
                 startPolling()
             }
@@ -491,15 +594,15 @@ final class AppViewModel: ObservableObject {
 
     func buildCurrentRecordedSessionSnapshot() -> RecordedSession {
         let ecmIdentity = stack.ecuStates.compactMap(\.identity)
-        let title = stack.isReplayMode
+        let title = activeReplayTemplate != nil
             ? (activeReplayTemplate?.titleIt ?? "Sessione Replay Esempio")
             : "Sessione Stelvio (\(Date().formatted(date: .abbreviated, time: .shortened)))"
         return RecordedSession(
             titleIt: title,
-            isExampleReplay: stack.isReplayMode,
+            isExampleReplay: activeReplayTemplate != nil,
             vehicleModel: "Alfa Romeo Stelvio 2.2 JTDm (949)",
-            variantId: selectedVariantId,
-            vin: localVIN,
+            variantId: activeReplayTemplate?.vehicleProfile.variantId ?? selectedVariantId,
+            vin: activeReplayTemplate?.vehicleProfile.vin ?? localVIN,
             adapterName: gattReport?.peripheralName ?? "KONNWEI BLE 5.0",
             ecuIdentities: ecmIdentity,
             dtcs: dtcs,
@@ -517,8 +620,13 @@ final class AppViewModel: ObservableObject {
     func saveCurrentSession() {
         let session = buildCurrentRecordedSessionSnapshot()
         Task {
-            _ = try? await sessionStore.save(session)
-            savedSessions = (try? await sessionStore.loadAll()) ?? []
+            do {
+                _ = try await sessionStore.save(session)
+                savedSessions = try await sessionStore.loadAll()
+                saveStatus = "Salvata in Sessioni."
+            } catch {
+                saveStatus = "Salvataggio non riuscito. " + error.localizedDescription
+            }
         }
     }
 
@@ -566,7 +674,7 @@ final class AppViewModel: ObservableObject {
             if addMarkerOnTransition {
                 addMarker(label: ev.titleIt)
             }
-            if enableRegenNotifications {
+            if enableRegenNotifications && !stack.isReplayMode {
                 IOSRegenNotificationManager.shared.postRegenNotification(ev, speakVoice: enableVoiceRegenAlerts)
             }
         }

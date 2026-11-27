@@ -4,216 +4,167 @@ import StelvioDiagCore
 
 struct LiveTelemetryView: View {
     @ObservedObject var viewModel: AppViewModel
-    @State private var markerText: String = ""
+    let openConnection: () -> Void
+    @State private var choosing = false
+    @State private var marker = ""
+
+    private var acquisitionEnabled: Bool {
+        viewModel.sessionReady && !viewModel.scanningDTCs && !viewModel.selectedParameterIds.isEmpty
+    }
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("Controlli Acquisizione e Registrazione") {
-                    HStack(spacing: 12) {
-                        Button(viewModel.isPolling ? "Ferma Lettura" : "Avvia Lettura Live") {
-                            viewModel.togglePolling()
-                        }
-                        .buttonStyle(.borderedProminent)
-
-                        Button(viewModel.isRecording ? "Stop Reg." : "Registra") {
-                            viewModel.toggleRecording()
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(viewModel.isRecording ? .red : .accentColor)
-
-                        Button("Salva") {
-                            viewModel.saveCurrentSession()
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(viewModel.sampleHistory.isEmpty)
-                    }
-
+        List {
+            Section {
+                Button { choosing = true } label: {
                     HStack {
-                        TextField("Marcatore evento (es. sfiato in 4a marcia)", text: $markerText)
-                        Button("Segna") {
-                            viewModel.addMarker(label: markerText)
-                            markerText = ""
-                        }
-                        .disabled(markerText.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-
-                    Picker("Modalità campionamento BLE", selection: $viewModel.pollingScheduleMode) {
-                        ForEach(PollingScheduleMode.allCases, id: \.self) { m in
-                            Text(m.rawValue).tag(m)
-                        }
-                    }
-
-                    Toggle("Frame-Count Hint ELM327 (' 1' su Single-Frame)", isOn: $viewModel.useFrameCountOptimization)
-                    Toggle("Mostra variabili candidate / non applicabili", isOn: $viewModel.showCandidateVariables)
+                        Label("Scegli parametri", systemImage: "checklist")
+                        Spacer()
+                        Text("\(viewModel.selectedParameterIds.count)").monospacedDigit().foregroundStyle(.secondary)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption)
+                    }.frame(minHeight: 44)
                 }
-
-                Section("Preset Cruscotto Rapido (1-Tap)") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(TelemetryPreset.allCases) { preset in
-                                Button(preset.rawValue) {
-                                    viewModel.applyPreset(preset)
-                                }
-                                .buttonStyle(.bordered)
-                                .tint(viewModel.selectedTelemetryPreset == preset ? .blue : .secondary)
-                                .font(.caption.bold())
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-
-                    TextField("Filtra parametri (es. DPF, rail, IMA, TPMS, IBS, after...)", text: $viewModel.parameterSearchText)
-                        .font(.caption)
+                .accessibilityIdentifier("chooseParameters")
+                if viewModel.preparingSession {
+                    HStack { ProgressView(); Text(viewModel.stack.isReplayMode ? "Apertura replay…" : "Preparazione della lettura…") }
+                } else if viewModel.sessionReady {
+                    Button(action: viewModel.togglePolling) {
+                        Label(viewModel.isPolling ? "Ferma lettura" : "Avvia lettura", systemImage: viewModel.isPolling ? "pause.fill" : "play.fill")
+                    }.disabled(!acquisitionEnabled)
+                } else {
+                    Button(action: openConnection) { Label("Vai alla connessione", systemImage: "cable.connector") }
                 }
+            }
 
-                if !viewModel.sampleHistory.isEmpty {
-                    Section("Grafici Sincronizzati (Turbo Obiettivo vs Rilevata · Giri · ΔP DPF)") {
-                        Chart {
-                            ForEach(viewModel.sampleHistory.filter { $0.parameterId == "ecm_boost_target" || $0.parameterId == "ecm_boost_measured" }) { s in
-                                if let val = s.value {
-                                    LineMark(
-                                        x: .value("Tempo (s)", s.elapsedSec),
-                                        y: .value("mbar abs", val)
-                                    )
-                                    .foregroundStyle(by: .value("Segnale", s.parameterId == "ecm_boost_target" ? "Turbo Obiettivo" : "Turbo Misurato"))
-                                }
-                            }
+            if !viewModel.latestSamples.isEmpty || viewModel.isPolling {
+                Section(viewModel.stack.isReplayMode || viewModel.activeReplayTemplate != nil ? "Valori del replay" : (viewModel.isPolling ? "Lettura in corso" : "Ultima lettura")) {
+                    ForEach(viewModel.selectedParameters) { p in
+                        NavigationLink {
+                            ParameterReadingView(viewModel: viewModel, parameter: p)
+                        } label: {
+                            MetricRow(parameter: p, sample: viewModel.latestSamples[p.id],
+                                      health: viewModel.channelHealth[p.id],
+                                      threshold: viewModel.busTimingSnapshot?.dynamicStaleThresholdSec ?? 3.5,
+                                      live: viewModel.isPolling && !viewModel.stack.isReplayMode)
                         }
-                        .frame(height: 170)
-
-                        Chart {
-                            ForEach(viewModel.sampleHistory.filter { $0.parameterId == "ecm_dpf_diff_pressure" }) { s in
-                                if let val = s.value {
-                                    LineMark(
-                                        x: .value("Tempo (s)", s.elapsedSec),
-                                        y: .value("mbar", val)
-                                    )
-                                    .foregroundStyle(.purple)
-                                }
-                            }
-                            ForEach(viewModel.sessionMarkers) { marker in
-                                RuleMark(x: .value("Marcatore", marker.timestampOffsetSec))
-                                    .foregroundStyle(.orange)
-                                    .annotation(position: .top) {
-                                        Text(marker.label).font(.caption2)
-                                    }
-                            }
-                        }
-                        .frame(height: 140)
                     }
                 }
-
-                Section("Parametri Selezionabili (\(displayedParameters.count))") {
-                    ForEach(displayedParameters) { param in
-                        let sample = viewModel.latestSamples[param.id]
-                        let health = viewModel.channelHealth[param.id]
-                        let freshness = effectiveFreshness(sample: sample, health: health)
-                        let isSelected = viewModel.selectedParameterIds.contains(param.id)
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Button {
-                                    if isSelected {
-                                        viewModel.selectedParameterIds.remove(param.id)
-                                    } else if param.verificationLevel.isSelectableByDefault {
-                                        viewModel.selectedParameterIds.insert(param.id)
-                                    }
-                                } label: {
-                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(param.verificationLevel.isSelectableByDefault ? .blue : .secondary)
-                                }
-                                .buttonStyle(.plain)
-
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(param.nameIt).font(.subheadline.bold())
-                                    Text("\(param.ecu) · $\(param.serviceHex) \(param.didOrPidHex) · \(param.signalKind.labelIt)")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                    if let origin = param.voltageOrigin {
-                                        Text("Origine: \(origin.labelIt)")
-                                            .font(.caption2)
-                                            .foregroundStyle(.blue)
-                                    }
-                                }
-
-                                Spacer()
-
-                                VStack(alignment: .trailing, spacing: 2) {
-                                    if let v = sample?.value {
-                                        Text(String(format: "%.2f %@", v, param.unit))
-                                            .font(.headline.monospacedDigit())
-                                            .foregroundStyle(freshness.isMissingOrStale ? .orange : .primary)
-                                    } else {
-                                        Text("-- \(param.unit)")
-                                            .font(.headline.monospacedDigit())
-                                            .foregroundStyle(.red)
-                                    }
-
-                                    Text(freshness.badgeTextIt)
-                                        .font(.caption2.bold())
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 1)
-                                        .background(badgeColor(freshness).opacity(0.18))
-                                        .foregroundStyle(badgeColor(freshness))
-                                        .clipShape(Capsule())
-                                }
-                            }
-
-                            if let h = health {
-                                Text(String(format: "Frequenza: %.2f Hz · Latenza media: %.0f ms (P95 %.0f ms) · Persi: %d/%d",
-                                            h.effectiveHz, h.averageLatencyMs, h.p95LatencyMs, h.droppedSamples, h.totalRequests))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            }
-
-                            if let check = param.independentPhysicalCheckIt {
-                                Text("Verifica fisica indipendente: \(check)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.orange)
-                            }
-                        }
-                        .padding(.vertical, 2)
+            } else if viewModel.selectedParameterIds.isEmpty {
+                Text("Scegli almeno un parametro per iniziare.").foregroundStyle(.secondary)
+            }
+            if viewModel.sessionReady || !viewModel.sampleHistory.isEmpty {
+                Section("Registrazione") {
+                    if viewModel.sessionReady {
+                        Button(action: viewModel.toggleRecording) {
+                            Label(viewModel.isRecording ? "Termina registrazione" : "Registra campioni",
+                                  systemImage: viewModel.isRecording ? "stop.circle" : "record.circle")
+                        }.disabled(!acquisitionEnabled)
+                    }
+                    if viewModel.isRecording {
+                        TextField("Nota di misura", text: $marker)
+                        Button("Aggiungi marcatore") { viewModel.addMarker(label: marker); marker = "" }
+                            .disabled(marker.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    if !viewModel.sampleHistory.isEmpty {
+                        Button("Salva sessione (\(viewModel.sampleHistory.count) campioni)", action: viewModel.saveCurrentSession)
+                        if let message = viewModel.saveStatus { Text(message).font(.footnote).foregroundStyle(.secondary) }
                     }
                 }
             }
-            .navigationTitle("Dati Live e Grafici")
+            if viewModel.sampleHistory.contains(where: { $0.parameterId == "ecm_boost_target" || $0.parameterId == "ecm_boost_measured" }) {
+                DisclosureGroup("Confronto pressione turbo") {
+                    Chart(viewModel.sampleHistory.filter { ["ecm_boost_target", "ecm_boost_measured"].contains($0.parameterId) }) { s in
+                        if let v = s.value {
+                            LineMark(x: .value("Secondi", s.elapsedSec), y: .value("mbar", v))
+                                .foregroundStyle(by: .value("Pressione", s.parameterId == "ecm_boost_target" ? "Obiettivo" : "Misurata"))
+                        }
+                    }.frame(height: 160)
+                }
+            }
+            DisclosureGroup("Campionamento") {
+                Picker("Frequenza", selection: $viewModel.pollingScheduleMode) {
+                    Text("Per priorità").tag(PollingScheduleMode.priorityOptimized)
+                    Text("Uniforme").tag(PollingScheduleMode.uniformEveryCycle)
+                }
+                Toggle("Ottimizza richieste a frame singolo", isOn: $viewModel.useFrameCountOptimization)
+            }
         }
+        .navigationTitle("Misure")
+        .sheet(isPresented: $choosing) { ParameterPickerView(viewModel: viewModel) }
+    }
+}
+
+private struct MetricRow: View {
+    let parameter: ParameterDefinition
+    let sample: SamplePoint?
+    let health: ChannelHealth?
+    let threshold: Double
+    let live: Bool
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { Text(parameter.shortNameIt); Spacer(); reading }
+            VStack(alignment: .leading, spacing: 5) { Text(parameter.shortNameIt); reading }
+        }.padding(.vertical, 5)
     }
 
-    private var displayedParameters: [ParameterDefinition] {
-        guard let catalog = viewModel.catalog else { return [] }
-        return showCandidateFilter(catalog: catalog)
-    }
-
-    private func showCandidateFilter(catalog: DiagnosticCatalogBundle) -> [ParameterDefinition] {
-        let base = viewModel.showCandidateVariables ? catalog.parameters : catalog.verifiedParameters
-        let q = viewModel.parameterSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return base }
-        return base.filter {
-            $0.nameIt.lowercased().contains(q)
-                || $0.categoryIt.lowercased().contains(q)
-                || $0.didOrPidHex.lowercased().contains(q)
-                || $0.ecu.lowercased().contains(q)
+    private var reading: some View {
+        VStack(alignment: .trailing) {
+            if let value = sample?.value {
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(value, format: .number.precision(.fractionLength(0...2))).font(.headline.monospacedDigit())
+                    Text(parameter.unit).font(.caption).foregroundStyle(.secondary)
+                }.fixedSize()
+                if live, let date = health?.lastSampleDate {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        if context.date.timeIntervalSince(date) > threshold { Text("Dato scaduto").font(.caption).foregroundStyle(.orange) }
+                    }
+                }
+            } else {
+                Text(sample == nil ? "In attesa" : "Non disponibile").font(.subheadline).foregroundStyle(.secondary)
+            }
         }
     }
+}
 
-    private func effectiveFreshness(sample: SamplePoint?, health: ChannelHealth?) -> SampleFreshness {
-        if let sample, case .missing = sample.freshness {
-            return sample.freshness
-        }
-        if let health {
-            let threshold = viewModel.busTimingSnapshot?.dynamicStaleThresholdSec ?? 3.5
-            return health.freshness(at: viewModel.clockTick, staleThresholdSec: threshold)
-        }
-        return sample?.freshness ?? .missing(reasonIt: "In attesa")
-    }
+private struct ParameterReadingView: View {
+    @ObservedObject var viewModel: AppViewModel
+    let parameter: ParameterDefinition
 
-    private func badgeColor(_ f: SampleFreshness) -> Color {
-        switch f {
-        case .fresh: return .green
-        case .stale: return .orange
-        case .missing: return .red
+    var body: some View {
+        let samples = viewModel.sampleHistory.filter { $0.parameterId == parameter.id && $0.value != nil }
+        List {
+            MetricRow(parameter: parameter, sample: viewModel.latestSamples[parameter.id],
+                      health: viewModel.channelHealth[parameter.id],
+                      threshold: viewModel.busTimingSnapshot?.dynamicStaleThresholdSec ?? 3.5,
+                      live: viewModel.isPolling && !viewModel.stack.isReplayMode)
+            if !samples.isEmpty {
+                Chart {
+                    ForEach(samples) { s in
+                        if let v = s.value { LineMark(x: .value("Secondi", s.elapsedSec), y: .value(parameter.unit, v)) }
+                    }
+                    ForEach(viewModel.sessionMarkers) { mark in
+                        RuleMark(x: .value("Marcatore", mark.timestampOffsetSec)).foregroundStyle(.secondary)
+                            .annotation(position: .top) { Text(mark.label).font(.caption2) }
+                    }
+                }.frame(height: 180)
+            }
+            Section("Segnale") {
+                LabeledContent("Centralina", value: parameter.ecu)
+                LabeledContent("Richiesta", value: "\(parameter.serviceHex) \(parameter.didOrPidHex)")
+                Text(parameter.signalKind.labelIt)
+                if let origin = parameter.voltageOrigin { Text(origin.labelIt) }
+                if let check = parameter.independentPhysicalCheckIt { Text(check) }
+                if let sample = viewModel.latestSamples[parameter.id], case .missing(let reason) = sample.freshness { Text(reason) }
+            }
+            if let h = viewModel.channelHealth[parameter.id] {
+                Section("Acquisizione") {
+                    LabeledContent("Frequenza", value: String(format: "%.2f Hz", h.effectiveHz))
+                    LabeledContent("Latenza media / P95", value: String(format: "%.0f / %.0f ms", h.averageLatencyMs, h.p95LatencyMs))
+                    LabeledContent("Campioni persi", value: "\(h.droppedSamples) / \(h.totalRequests)")
+                }
+            }
         }
+        .navigationTitle(parameter.shortNameIt)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
