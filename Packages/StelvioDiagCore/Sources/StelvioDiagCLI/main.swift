@@ -263,7 +263,42 @@ struct StelvioDiagCLI {
         }
         print("  [PASS] 7. AutoAuth Nord America SDK (Matrice Europe/NA, KONNWEI bloccato, OAuth2 + UDS 27 01/02, oscuramento segreti, error handling)")
 
-        print("\nESITO SELF-TEST: 7/7 GRUPPI VERIFICATI CON 0 ERRORI.")
+        // Test 8: Ottimizzazione AlfaOBD (`' 1'`, deduplicazione IBS/TPMS, priority tiers), IMA, Scatola Nera, Attuatori/Procedure e Cancellazione $14
+        try check(bundle.parameters.count >= 85 && bundle.dtcs.count >= 30, "Catalogo espanso (>=85 param, >=30 DTC)")
+        try check(ActiveDiagnosticsService.catalog.count == 10 && AdaptationService.catalog.count == 11, "Catalogo Attuatori (10) e Procedure (11)")
+        try check(byId["ecm_rpm"]?.optimizedELMCommand == "221000 1", "Frame-count hint su Single-Frame")
+        try check(byId["ecm_dpf_soot_grams"]?.optimizedELMCommand == "2218AA", "Nessun ' 1' su Multi-Frame")
+
+        let optTransport = ReplayTransport(template: template)
+        _ = try await optTransport.connect(adapterId: "OPT-CLI")
+        let optDriver = ELM327SessionDriver(transport: optTransport)
+        _ = try await optDriver.initializeELM()
+        await optTransport.setFrameIndex(1)
+        let optParams = [
+            byId["ecm_rpm"]!, byId["tcm_torque_nm"]!, byId["calc_power_cv"]!,
+            byId["bcm_voltage_ibs"]!, byId["bcm_soc_ibs"]!, byId["bcm_temp_ibs"]!, byId["bcm_current_ibs"]!,
+            byId["tpms_press_fl"]!, byId["tpms_temp_fl"]!
+        ]
+        let optSamples = await optDriver.pollParameters(optParams, sessionStart: Date(), cycleIndex: 0, scheduleMode: .priorityOptimized, useFrameCountOptimization: true)
+        let sentOpt = await optTransport.sentCommandsHistory
+        try check(optSamples.count == optParams.count, "Tutti i canali campionati/calcolati al ciclo 0")
+        try check(sentOpt.filter { $0.hasPrefix("221005") }.count == 1, "Deduplicazione 221005 (1 sola query per 4 segnali IBS)")
+        try check(sentOpt.filter { $0.hasPrefix("2240B1") }.count == 1, "Deduplicazione 2240B1 (1 sola query per Press+Temp TPMS)")
+        try check(optSamples.contains { $0.parameterId == "calc_power_cv" && $0.value != nil }, "Calcolo locale Potenza CV")
+
+        let imaCodes = await ECUDeepInspectionService.readInjectorIMACodes(driver: optDriver, latestCorrections: [1: 0.20])
+        try check(imaCodes.count == 4 && imaCodes.allSatisfy(\.isValidBoschFormat), "Lettura e validazione 4 codici IMA Bosch ($22 3829..382C)")
+        try check(!BoschIMAValidator.validate("8JHR5AO").isValid, "Validatore IMA deve rifiutare J/O")
+        let flightRec = await ECUDeepInspectionService.readFlightRecorder(driver: optDriver)
+        try check(flightRec.programmingCounter == 2 && flightRec.oilChangesCount == 7, "Lettura Scatola Nera EDC17C69")
+
+        let multiDTCs = await optDriver.scanAllModulesDTCs(modules: bundle.modules, catalog: bundle.dtcs)
+        try check(!multiDTCs.isEmpty && !multiDTCs[0].freezeFrame.isEmpty, "Scansione multi-centralina + Freeze Frame")
+        let clrBlk = await optDriver.clearDTCs(targetModules: bundle.modules, sgwState: sgw, rpm: 850, operatorConfirmed: false)
+        if case .blocked(let rs) = clrBlk { try check(rs.count >= 3, "Blocco cancellazione $14") } else { try check(false, "Doveva bloccare $14") }
+        print("  [PASS] 8. Parità AlfaOBD & Ottimizzazione BLE (' 1', deduplicazione CAN, IMA, Scatola Nera, Freeze Frame, Attuatori/Procedure)")
+
+        print("\nESITO SELF-TEST: 8/8 GRUPPI VERIFICATI CON 0 ERRORI.")
     }
 
     static func runAutoAuthVerification(bundle _: DiagnosticCatalogBundle) async throws {

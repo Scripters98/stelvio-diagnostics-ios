@@ -17,7 +17,7 @@ final class StelvioDiagCoreTests: XCTestCase {
         }
         // I segnali di tensione devono dichiarare esplicitamente l'origine
         let voltageParams = bundle.verifiedParameters.filter { $0.unit == "V" }
-        XCTAssertEqual(voltageParams.count, 3)
+        XCTAssertGreaterThanOrEqual(voltageParams.count, 5)
         XCTAssertTrue(voltageParams.allSatisfy { $0.voltageOrigin != nil })
     }
 
@@ -376,6 +376,99 @@ final class StelvioDiagCoreTests: XCTestCase {
             XCTAssertFalse(errRes.state.allowsProtectedWrites)
             let rpmSamples = await drv.pollParameters([byId["ecm_rpm"]!], sessionStart: Date())
             XCTAssertNotNil(rpmSamples.first?.value)
+        }
+    }
+
+    func test10_AlfaOBDParityOptimizationIMAFlightRecorderAndMultiECUDTCs() async throws {
+        let bundle = try CatalogLoader.loadBundledCatalog()
+        let byId = Dictionary(uniqueKeysWithValues: bundle.parameters.map { ($0.id, $0) })
+
+        XCTAssertGreaterThanOrEqual(bundle.parameters.count, 85)
+        XCTAssertGreaterThanOrEqual(bundle.dtcs.count, 30)
+        XCTAssertEqual(ActiveDiagnosticsService.catalog.count, 10)
+        XCTAssertEqual(AdaptationService.catalog.count, 11)
+
+        // 1. Frame-Count Hint `' 1'` su single-frame vs assente su multi-frame
+        XCTAssertTrue(byId["ecm_rpm"]?.isSingleFrameISOTP == true)
+        XCTAssertEqual(byId["ecm_rpm"]?.optimizedELMCommand, "221000 1")
+        XCTAssertFalse(byId["ecm_dpf_soot_grams"]?.isSingleFrameISOTP ?? true)
+        XCTAssertEqual(byId["ecm_dpf_soot_grams"]?.optimizedELMCommand, "2218AA")
+
+        // 2. Deduplicazione CAN (221005 1 sola volta per 4 segnali IBS; 2240B1 1 sola volta per Press+Temp TPMS) + Calcolati
+        let template = bundle.replaySessions[0]
+        let transport = ReplayTransport(template: template)
+        _ = try await transport.connect(adapterId: "OPT-TEST")
+        let driver = ELM327SessionDriver(transport: transport)
+        _ = try await driver.initializeELM()
+
+        let optParams = [
+            byId["ecm_rpm"]!,
+            byId["tcm_torque_nm"]!,
+            byId["calc_power_cv"]!,
+            byId["bcm_voltage_ibs"]!,
+            byId["bcm_soc_ibs"]!,
+            byId["bcm_temp_ibs"]!,
+            byId["bcm_current_ibs"]!,
+            byId["tpms_press_fl"]!,
+            byId["tpms_temp_fl"]!
+        ]
+        // Modifica frameIndex 1 per avere torque=50 Nm e RPM=850
+        await transport.setFrameIndex(1)
+        let samplesCycle0 = await driver.pollParameters(
+            optParams,
+            sessionStart: Date(),
+            cycleIndex: 0,
+            scheduleMode: .priorityOptimized,
+            useFrameCountOptimization: true
+        )
+        XCTAssertEqual(samplesCycle0.count, optParams.count)
+        let sentHistory = await transport.sentCommandsHistory
+        let ibsQueries = sentHistory.filter { $0.hasPrefix("221005") }
+        let tpmsFlQueries = sentHistory.filter { $0.hasPrefix("2240B1") }
+        XCTAssertEqual(ibsQueries.count, 1, "I 4 parametri IBS su DID 221005 devono generare 1 sola richiesta CAN")
+        XCTAssertEqual(tpmsFlQueries.count, 1, "Pressione+Temperatura su 2240B1 devono generare 1 sola richiesta CAN")
+        XCTAssertTrue(sentHistory.contains("221000 1"))
+
+        // Ciclo 1 in priorityOptimized non deve ri-interrogare i canali slow (BCM/TPMS), solo i fast!
+        let historyBeforeC1 = sentHistory.count
+        let samplesCycle1 = await driver.pollParameters(
+            optParams,
+            sessionStart: Date(),
+            cycleIndex: 1,
+            scheduleMode: .priorityOptimized,
+            useFrameCountOptimization: true
+        )
+        let historyAfterC1 = await transport.sentCommandsHistory
+        let c1NewCmds = Array(historyAfterC1.dropFirst(historyBeforeC1))
+        XCTAssertFalse(c1NewCmds.contains { $0.hasPrefix("221005") || $0.hasPrefix("2240B1") })
+        XCTAssertTrue(samplesCycle1.contains { $0.parameterId == "calc_power_cv" && $0.value != nil })
+
+        // 3. Lettura 4 codici IMA Bosch ($22 3829..382C) + Validatore + Scatola Nera
+        let ima = await ECUDeepInspectionService.readInjectorIMACodes(driver: driver, latestCorrections: [1: 0.22, 2: -0.35])
+        XCTAssertEqual(ima.count, 4)
+        XCTAssertTrue(ima.allSatisfy { $0.isValidBoschFormat })
+        XCTAssertEqual(ima[0].imaCodeASCII, "8IHR5AG")
+        XCTAssertFalse(BoschIMAValidator.validate("8JHR5AO").isValid) // J e O vietate
+
+        let recorder = await ECUDeepInspectionService.readFlightRecorder(driver: driver)
+        XCTAssertNotNil(recorder.ecuOdometerKm)
+        XCTAssertEqual(recorder.programmingCounter, 2)
+        XCTAssertEqual(recorder.oilChangesCount, 7)
+
+        // 4. Scansione DTC multi-centralina + Freeze Frame + Blocco cancellazione $14
+        let multiDTCs = await driver.scanAllModulesDTCs(modules: bundle.modules, catalog: bundle.dtcs)
+        XCTAssertFalse(multiDTCs.isEmpty)
+        XCTAssertFalse(multiDTCs[0].freezeFrame.isEmpty)
+        let clearBlocked = await driver.clearDTCs(
+            targetModules: bundle.modules,
+            sgwState: .lockedReadOnlyPermitted(reasonIt: "SGW EMEA attivo"),
+            rpm: 850,
+            operatorConfirmed: false
+        )
+        if case .blocked(let reasons) = clearBlocked {
+            XCTAssertGreaterThanOrEqual(reasons.count, 3)
+        } else {
+            XCTFail("La cancellazione $14 doveva essere bloccata senza SGW, a motore acceso e senza conferma")
         }
     }
 }

@@ -50,4 +50,24 @@
 | Pressione Rail (`221947`) | `bar` | `bar` | `320.0 bar` (`0x1900`) | `± 0.05 bar` (`1 LSB`) | `0.00 bar` | `~25–45 ms` |
 | Correzione Iniettore 2 (`223801`) | `mm³/ciclo` | `mm³/ciclo` | `-0.35` (`0xFFDD`) | `± 0.01 mm³/ciclo` | `0.00 mm³/ciclo` | `~25–45 ms` |
 | ΔP DPF (`2218E2`) | `mbar` (`hPa`) | `mbar` | `13 mbar` KOEO (`0x000D`), `24 mbar` minimo (`0x0018`) | `± 1 mbar` (Int16 per gestire valori negativi `-1..-5 mbar`) | `0.0 mbar` (`custompids.csv` tronco a 1 byte `B` divergente sopra 127 mbar; corretto in app a 2B Int16) | `~25–45 ms` |
-| Fuliggine stimata (`2218AA`) | `g` | `g` | `10.0 g` (`0x0064` a `0.1 g/LSB`) | `± 0.1 g` (risposta 12 byte ISO-TP multi-frame: richiede verifica scala su vettura `x0.1` vs `x1` se Launch mostra interi) | Da confermare sul veicolo su 1 letta comparata con Launch X431 | `~60–90 ms` (2–3 frame ISO-TP) |
+---
+
+## 3. Ottimizzazione BLE/ELM327 e Confronto Funzione-per-Funzione con AlfaOBD
+
+### Ottimizzazioni Bus Implementate (`ELM327SessionDriver`)
+1. **Adaptive Timing ELM327 (`ATAT1` + `ATST32`)**: riduce il timeout massimo per frame a `200 ms` adattandosi dinamicamente alla latenza reale della vettura.
+2. **Frame-Count Hint `" 1"` (`ParameterDefinition.optimizedELMCommand`)**: aggiunto automaticamente su tutti i comandi fisici Single-Frame ISO-TP (`payload totale ≤ 7 byte`), azzerando l'attesa `ATST` dell'ELM327 e lasciando i multi-frame (`2218AA`, `221005`, `2240B1..40B4`, `22F190`) senza suffisso.
+3. **Raggruppamento per Header ECU & Deduplicazione Payload Multi-Segnale**: le richieste vengono raggruppate per `(canRequestHeader, canResponseHeader)` riducendo gli switch `ATSH/ATCRA`, e comandi condivisi come `BCM 221005` (4 segnali IBS) o `RFHUB 2240B1..40B4` (Pressione + Temperatura TPMS) trasmettono **1 sola query CAN** per estrarre tutti i canali selezionati.
+4. **Scheduler Prioritario a 3 Livelli (`Turbo Priorità AlfaOBD`)**: segnali dinamici ogni ciclo (`Fast`), semidinamici ogni 3 cicli (`Medium`), lenti ogni 10 cicli (`Slow`), più segnali derivati locali (`Potenza CV`, `Boost Relativo bar`) a **zero traffico CAN**.
+
+### Tabella Parità AlfaOBD su Alfa Romeo Stelvio (949) 2.2 JTDm (`10SW043727`)
+| Funzione / Gruppo | Copertura `AlfaOBD` | Copertura `StelvioDiag` (iOS) | Stato su Vettura con KONNWEI + SGW |
+|---|---|---|---|
+| **Dati Live ECM EDC17C69** (giri, boost, VGT, rail, EGR, MAF, DPF, olio) | Sì | **Sì (espanso a 103 parametri tot.)** | **Attivo al 100%** |
+| **Iniezione Multi-Stadio 5 Eventi** (Pilot/Pre/Main/Post/After anticipi, mg, ms) | Sì | **Sì (`2218C1..2218D8` verificati su ROM `10SW043727`)** | **Attivo al 100%** |
+| **Codici IMA Iniettori (lettura) + Correzioni Cilindri 1–4** | Sì | **Sì (`223829..382C` + validatore alfabeto Bosch)** | **Attivo al 100%** |
+| **Scatola Nera ECU** (odometri, flash counter, fuorigiri, cambi olio) | Sì | **Sì (`222001..2006`, `22380C/380E/3814`)** | **Attivo al 100%** |
+| **Multi-Centralina C1-CAN** (`TCM` AT8/Coppia/DNA, `BCM` IBS, `RFHUB` TPMS) | Sì | **Sì** | **Attivo su C1-CAN** |
+| **Scansione DTC Multi-Centralina (`$19 02`) + Freeze Frame (`$19 04`)** | Sì | **Sì** | **Attivo al 100%** |
+| **Cancellazione DTC (`$14`) / Test Attuatori (10) / Adattamenti & IMA Write (11)** | Sì (con bypass/sblocco) | **Architettura + blocchi sicurezza pronti** (`$2E 3829..382C`, 56 `RID $31` censiti) | **Bloccato per sicurezza senza ODX ufficiale + sblocco SGW** |
+| **Allineamento PROXI su tutti i 3 bus (`C1`, `A5 BH`, `A6 C2`)** | Sì (con interfaccia multi-bus / adattatori) | **Preflight completo C1-CAN; scrittura bloccata** | **Richiede adattatori A5/A6 + SGW + ODX BCM** |

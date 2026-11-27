@@ -85,7 +85,12 @@ public enum SymptomDiagnosticEngine {
             results.append(analyzeAuxiliaryCoolantPump(variantId: variantId, dtcs: dtcs))
         }
 
-        // 5. Ruvidità a freddo / caso esplicitamente NON conclusivo se mancano guasti e scostamenti
+        // 5. Circuito termico / termostato principale (mancato raggiungimento soglia rigenerazione)
+        if symptomFocus == "thermostat_cooling" || codes.contains("P0128") {
+            results.append(analyzeThermostatCooling(variantId: variantId, values: latestValues))
+        }
+
+        // 6. Ruvidità a freddo / caso esplicitamente NON conclusivo se mancano guasti e scostamenti
         if symptomFocus == "inconclusive_cold_roughness" || results.isEmpty {
             results.append(evaluateColdRoughnessOrGeneral(variantId: variantId, dtcs: dtcs, values: latestValues))
         }
@@ -319,6 +324,40 @@ public enum SymptomDiagnosticEngine {
             verdict: .likelyRootCauseFound,
             variantId: variantId,
             summaryIt: "Dopo lavori sul circuito refrigerante la causa più probabile è aria residua che manda in protezione la girante elettrica.",
+            observations: obs,
+            hypotheses: hyps,
+            nonConclusiveReasonIt: nil
+        )
+    }
+
+    private static func analyzeThermostatCooling(variantId: String, values: [String: Double]) -> SymptomAnalysisResult {
+        let ect = values["ecm_coolant_temp"]
+        let at8 = values["tcm_gearbox_oil_temp"]
+        let obs = [
+            DiagnosticObservation(
+                labelIt: "Temperatura liquido refrigerante (221003) & Olio AT8 (2204FE)",
+                measuredValue: "ECT=\(ect.map { String(format: "%.1f °C", $0) } ?? "N/D"), AT8=\(at8.map { String(format: "%.1f °C", $0) } ?? "N/D")",
+                expectedReference: "Regime termico 86–92 °C; soglia consenso rigenerazione DPF ≥ 70 °C",
+                interpretationIt: (ect ?? 90) < 75 ? "Temperatura inferiore a 75 °C: può inibire o interrompere le rigenerazioni DPF in uso extraurbano." : "Temperatura nella finestra nominale."
+            )
+        ]
+        let hyps = [
+            DiagnosticHypothesis(
+                titleIt: "Valvola termostatica principale bloccata parzialmente aperta",
+                compatibilityScore: (ect ?? 90) < 75 ? "Alta" : "Media",
+                supportingEvidenceIt: [
+                    "Su 2.2 JTDm un termostato lento raffredda il motore in rilascio/autostrada sotto 72–75 °C.",
+                    "Ricordare che la pompa elettrica BT (U05AA) lavora sul circuito aria/turbina separato e NON controlla la chiusura del termostato principale."
+                ],
+                discriminatingNextCheckIt: "Monitorare `221003` a 110 km/h costanti o in discesa: se scende sotto 75 °C e il manicotto inferiore radiatore scalda già a 55 °C, il termostato trafila.",
+                independentPhysicalTestIt: "Termometro IR su manicotto mandata/ritorno radiatore principale durante riscaldamento da freddo."
+            )
+        ]
+        return SymptomAnalysisResult(
+            symptomTitleIt: "Gestione termica motore & consenso rigenerazione (P0128 / Termostato)",
+            verdict: .multipleCompatibleHypotheses,
+            variantId: variantId,
+            summaryIt: "Verifica separata tra termostato circuito principale motore e circuito ausiliario BT dell'intercooler.",
             observations: obs,
             hypotheses: hyps,
             nonConclusiveReasonIt: nil

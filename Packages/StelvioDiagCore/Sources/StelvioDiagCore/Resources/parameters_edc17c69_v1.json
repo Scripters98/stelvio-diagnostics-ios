@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "1.0.0",
+  "catalogVersion": "1.1.0",
   "targetVariantIds": [
     "stelvio-949-22jtdm-210-e6b-g141",
     "stelvio-949-22jtdm-210-e6b-g142"
@@ -26,10 +26,15 @@
       "unit": "giri/min",
       "minValid": 0.0,
       "maxValid": 6000.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 (0x220780..0x2216C0) + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x1000 (len=2B) / eq (A*256+B)/4",
@@ -59,10 +64,16 @@
       "unit": "giri/min",
       "minValid": 0.0,
       "maxValid": 6000.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "standardSAEISO",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142", "stelvio-949-22jtdm-e6d-scr"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
       "sourceReference": {
         "sourceName": "SAE J1979 / ISO 15031-5 PID $0C",
         "sectionOrPage": "Mode $01 PID $0C",
@@ -92,10 +103,15 @@
       "unit": "km/h",
       "minValid": 0.0,
       "maxValid": 280.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "ecuEstimate",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x1002 (len=2B) / ((A*256)+B)/124",
@@ -125,10 +141,15 @@
       "unit": "°C",
       "minValid": -40.0,
       "maxValid": 140.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x1003 (len=2B) / *0.02 - 40",
@@ -158,10 +179,15 @@
       "unit": "°C",
       "minValid": -40.0,
       "maxValid": 150.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x1935 (len=2B)",
@@ -191,10 +217,15 @@
       "unit": "°C",
       "minValid": -40.0,
       "maxValid": 120.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x1900 (len=2B)",
@@ -224,10 +255,15 @@
       "unit": "°C",
       "minValid": -40.0,
       "maxValid": 950.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x3836 (len=2B)",
@@ -257,10 +293,15 @@
       "unit": "°C",
       "minValid": -40.0,
       "maxValid": 900.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x18DE (len=2B)",
@@ -290,10 +331,15 @@
       "unit": "°C",
       "minValid": -40.0,
       "maxValid": 900.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x3915 (len=2B)",
@@ -323,12 +369,17 @@
       "unit": "V",
       "minValid": 6.0,
       "maxValid": 16.5,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
       "voltageOrigin": "ecmInternal221955",
       "independentPhysicalCheckIt": "Multimetro digitale su morsetti batteria (sotto cofano) e polo positivo avviamento per verificare cadute su relè principale/masse.",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x1955 (len=2B) / *0.0005 V",
@@ -358,12 +409,18 @@
       "unit": "V",
       "minValid": 6.0,
       "maxValid": 16.5,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "standardSAEISO",
       "voltageOrigin": "obdControlModule0142",
       "independentPhysicalCheckIt": "Multimetro ai morsetti batteria per verificare eventuale scostamento rispetto alla lettura ECM.",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142", "stelvio-949-22jtdm-e6d-scr"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
       "sourceReference": {
         "sourceName": "SAE J1979 Mode $01 PID $42",
         "sectionOrPage": "PID $42 (A*256+B)/1000 V",
@@ -393,12 +450,18 @@
       "unit": "V",
       "minValid": 6.0,
       "maxValid": 16.5,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
       "voltageOrigin": "bcmIBS221005",
       "independentPhysicalCheckIt": "Misura ai poli batteria posteriori (vano baule) con multimetro calibrato.",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142", "stelvio-949-22jtdm-e6d-scr"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
       "sourceReference": {
         "sourceName": "Giulia-Stelvio PIDs BCM 18DA40F1",
         "sectionOrPage": "DID 0x1005 byte J,K ((J*256+K)/800)",
@@ -428,10 +491,15 @@
       "unit": "mg/ciclo",
       "minValid": 0.0,
       "maxValid": 2000.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x193C (len=2B) / ((A*256)+B)/3",
@@ -461,10 +529,15 @@
       "unit": "mg/ciclo",
       "minValid": 0.0,
       "maxValid": 2000.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "commandedTarget",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x193D (len=2B)",
@@ -494,10 +567,15 @@
       "unit": "mbar",
       "minValid": 500.0,
       "maxValid": 1150.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x1956 (len=2B) / ((A*256+B)-32768) mbar",
@@ -527,10 +605,15 @@
       "unit": "mbar abs",
       "minValid": 700.0,
       "maxValid": 3500.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "commandedTarget",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x1959 (len=2B) / ((A*256+B)-32768) mbar assoluti",
@@ -560,11 +643,16 @@
       "unit": "mbar abs",
       "minValid": 700.0,
       "maxValid": 3500.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
       "independentPhysicalCheckIt": "Manometro di riferimento su collettore + prova tenuta in pressione (0.8–1.2 bar) / macchina del fumo su tubazioni intercooler.",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x195A (len=2B) / ((A*256+B)-32768) mbar assoluti",
@@ -597,7 +685,10 @@
       "invalidRawSentinels": [],
       "signalKind": "commandedTarget",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x189F (len=2B) / /655.35",
@@ -630,7 +721,10 @@
       "invalidRawSentinels": [],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x18A0 (len=2B) / /655.35",
@@ -660,10 +754,15 @@
       "unit": "bar",
       "minValid": 0.0,
       "maxValid": 2200.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "commandedTarget",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x1946 (len=2B) / /20 bar",
@@ -693,11 +792,16 @@
       "unit": "bar",
       "minValid": 0.0,
       "maxValid": 2200.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
       "independentPhysicalCheckIt": "Manometro bassa pressione su mandata pompa CP4 + prova rifiuto iniettori con burette graduate.",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x1947 (len=2B) / /20 bar",
@@ -727,10 +831,15 @@
       "unit": "mm³/ciclo",
       "minValid": 0.0,
       "maxValid": 120.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "ecuEstimate",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x18D0 (len=2B) / /327.67",
@@ -760,11 +869,16 @@
       "unit": "mm³/ciclo",
       "minValid": -5.0,
       "maxValid": 5.0,
-      "invalidRawSentinels": [32767],
+      "invalidRawSentinels": [
+        32767
+      ],
       "signalKind": "ecuEstimate",
       "verificationLevel": "verifiedBinaryAndSource",
       "independentPhysicalCheckIt": "Prova al banco iniettori Bosch o test rifiuto con burette graduate + prova compressione cilindri.",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x3800 (len=2B signed) / *0.01",
@@ -794,11 +908,16 @@
       "unit": "mm³/ciclo",
       "minValid": -5.0,
       "maxValid": 5.0,
-      "invalidRawSentinels": [32767],
+      "invalidRawSentinels": [
+        32767
+      ],
       "signalKind": "ecuEstimate",
       "verificationLevel": "verifiedBinaryAndSource",
       "independentPhysicalCheckIt": "Prova al banco iniettori Bosch o test rifiuto con burette graduate + prova compressione cilindri.",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x3801 (len=2B signed) / *0.01",
@@ -828,11 +947,16 @@
       "unit": "mm³/ciclo",
       "minValid": -5.0,
       "maxValid": 5.0,
-      "invalidRawSentinels": [32767],
+      "invalidRawSentinels": [
+        32767
+      ],
       "signalKind": "ecuEstimate",
       "verificationLevel": "verifiedBinaryAndSource",
       "independentPhysicalCheckIt": "Prova al banco iniettori Bosch o test rifiuto con burette graduate + prova compressione cilindri.",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x3802 (len=2B signed) / *0.01",
@@ -862,11 +986,16 @@
       "unit": "mm³/ciclo",
       "minValid": -5.0,
       "maxValid": 5.0,
-      "invalidRawSentinels": [32767],
+      "invalidRawSentinels": [
+        32767
+      ],
       "signalKind": "ecuEstimate",
       "verificationLevel": "verifiedBinaryAndSource",
       "independentPhysicalCheckIt": "Prova al banco iniettori Bosch o test rifiuto con burette graduate + prova compressione cilindri.",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x3803 (len=2B signed) / *0.01",
@@ -896,10 +1025,15 @@
       "unit": "%",
       "minValid": -100.0,
       "maxValid": 100.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "commandedTarget",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x189B (len=2B) / ((val-32767)*100/32767)",
@@ -929,10 +1063,15 @@
       "unit": "%",
       "minValid": -100.0,
       "maxValid": 100.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x189C (len=2B) / ((val-32767)*100/32767)",
@@ -962,11 +1101,16 @@
       "unit": "mbar",
       "minValid": -50.0,
       "maxValid": 950.0,
-      "invalidRawSentinels": [32767],
+      "invalidRawSentinels": [
+        32767
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
       "independentPhysicalCheckIt": "Manometro differenziale esterno su tubicino monte/valle DPF e ispezione fisica condensa/screpolature nei tubi vicino alla turbina.",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 (len=2B) + Exh_pTransfPPFltDiff_CUR",
         "sectionOrPage": "DID 0x18E2 Int16 mbar (compatibile con B per 0..127 mbar)",
@@ -996,10 +1140,15 @@
       "unit": "%",
       "minValid": 0.0,
       "maxValid": 250.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "ecuEstimate",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x18E4 (len=2B) / *1000/65535 %",
@@ -1029,10 +1178,15 @@
       "unit": "g",
       "minValid": 0.0,
       "maxValid": 150.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "ecuEstimate",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 (len=12B multi-frame) + calibrazione PFltLd_mRes_CUR",
         "sectionOrPage": "DID 0x18AA (0.1 g/LSB) - richiede riassemblaggio ISO-TP First+Consecutive Frame",
@@ -1065,7 +1219,10 @@
       "invalidRawSentinels": [],
       "signalKind": "statusCounter",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x380B (len=2B) / *100/65535",
@@ -1095,10 +1252,15 @@
       "unit": "km",
       "minValid": 0.0,
       "maxValid": 5000.0,
-      "invalidRawSentinels": [16777215],
+      "invalidRawSentinels": [
+        16777215
+      ],
       "signalKind": "statusCounter",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x3807 (len=3B) / *0.1 km",
@@ -1128,10 +1290,15 @@
       "unit": "cicli",
       "minValid": 0.0,
       "maxValid": 65000.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "statusCounter",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x18A4 (len=2B)",
@@ -1164,7 +1331,10 @@
       "invalidRawSentinels": [],
       "signalKind": "statusCounter",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x18A5 (len=1B)",
@@ -1197,7 +1367,10 @@
       "invalidRawSentinels": [],
       "signalKind": "statusCounter",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x3835 (len=1B)",
@@ -1227,10 +1400,15 @@
       "unit": "km",
       "minValid": 0.0,
       "maxValid": 2000.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "ecuEstimate",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x3809 (len=2B)",
@@ -1260,10 +1438,15 @@
       "unit": "min",
       "minValid": 0.0,
       "maxValid": 60.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "ecuEstimate",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x380A (len=2B) / /60 min",
@@ -1293,10 +1476,15 @@
       "unit": "km",
       "minValid": 0.0,
       "maxValid": 655350.0,
-      "invalidRawSentinels": [65535],
+      "invalidRawSentinels": [
+        65535
+      ],
       "signalKind": "statusCounter",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x3806 (len=2B) / *10 km",
@@ -1330,7 +1518,10 @@
       "signalKind": "ecuEstimate",
       "verificationLevel": "verifiedBinaryAndSource",
       "independentPhysicalCheckIt": "Controllo fisico livello olio sull'astina meccanica (assenza sovra-livello da gasolio) + viscosità/odore carburante.",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x3813 (len=2B) / *100/65535",
@@ -1360,11 +1551,16 @@
       "unit": "stato",
       "minValid": 0.0,
       "maxValid": 10.0,
-      "invalidRawSentinels": [255],
+      "invalidRawSentinels": [
+        255
+      ],
       "signalKind": "statusCounter",
       "verificationLevel": "verifiedBinaryAndSource",
       "independentPhysicalCheckIt": "Sui 2.2 JTDm Euro 6b senza sensore analogico lineare dedicato, la pressione reale in bar richiede manometro meccanico sulla testata/scambiatore.",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x194D (len=1B)",
@@ -1394,11 +1590,16 @@
       "unit": "stadio",
       "minValid": 0.0,
       "maxValid": 10.0,
-      "invalidRawSentinels": [255],
+      "invalidRawSentinels": [
+        255
+      ],
       "signalKind": "commandedTarget",
       "verificationLevel": "verifiedBinaryAndSource",
       "independentPhysicalCheckIt": "Verifica pressione reale con manometro meccanico al minimo a caldo (110°C olio).",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x194F (len=1B)",
@@ -1428,10 +1629,15 @@
       "unit": "km",
       "minValid": 0.0,
       "maxValid": 1200000.0,
-      "invalidRawSentinels": [16777215],
+      "invalidRawSentinels": [
+        16777215
+      ],
       "signalKind": "statusCounter",
       "verificationLevel": "verifiedBinaryAndSource",
-      "applicableVariants": ["stelvio-949-22jtdm-210-e6b-g141", "stelvio-949-22jtdm-210-e6b-g142"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
       "sourceReference": {
         "sourceName": "Tabella UDS $22 EDC17C69 + Giulia-Stelvio PIDs",
         "sectionOrPage": "DID 0x2001 (len=3B, sec=0xCD) / *0.1 km",
@@ -1439,6 +1645,2205 @@
         "date": "2026-11-27",
         "applicability": "Stelvio 2.2 JTDm EDC17C69",
         "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_inj_adv_pilot",
+      "nameIt": "Anticipo iniezione Pilota",
+      "shortNameIt": "Ant. Pilota",
+      "categoryIt": "Iniezione 5 Stadi",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18C1",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": true,
+      "scale": 0.016,
+      "offset": 0.0,
+      "unit": "°",
+      "minValid": -20.0,
+      "maxValid": 60.0,
+      "invalidRawSentinels": [
+        32767
+      ],
+      "signalKind": "ecuEstimate",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18C1 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_inj_adv_pre",
+      "nameIt": "Anticipo iniezione Pre",
+      "shortNameIt": "Ant. Pre",
+      "categoryIt": "Iniezione 5 Stadi",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18C2",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": true,
+      "scale": 0.016,
+      "offset": 0.0,
+      "unit": "°",
+      "minValid": -20.0,
+      "maxValid": 60.0,
+      "invalidRawSentinels": [
+        32767
+      ],
+      "signalKind": "ecuEstimate",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18C2 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_inj_adv_main",
+      "nameIt": "Anticipo iniezione Principale",
+      "shortNameIt": "Ant. Main",
+      "categoryIt": "Iniezione 5 Stadi",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18C6",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": true,
+      "scale": 0.016,
+      "offset": 0.0,
+      "unit": "°",
+      "minValid": -20.0,
+      "maxValid": 60.0,
+      "invalidRawSentinels": [
+        32767
+      ],
+      "signalKind": "ecuEstimate",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18C6 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_inj_adv_post",
+      "nameIt": "Anticipo iniezione Post",
+      "shortNameIt": "Ant. Post",
+      "categoryIt": "Iniezione 5 Stadi",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18C5",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": true,
+      "scale": 0.016,
+      "offset": 0.0,
+      "unit": "°",
+      "minValid": -60.0,
+      "maxValid": 60.0,
+      "invalidRawSentinels": [
+        32767
+      ],
+      "signalKind": "ecuEstimate",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18C5 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_inj_adv_after",
+      "nameIt": "Anticipo post-iniezione DPF (After)",
+      "shortNameIt": "Ant. After",
+      "categoryIt": "Iniezione 5 Stadi",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18C4",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": true,
+      "scale": 0.016,
+      "offset": 0.0,
+      "unit": "°",
+      "minValid": -90.0,
+      "maxValid": 60.0,
+      "invalidRawSentinels": [
+        32767
+      ],
+      "signalKind": "ecuEstimate",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18C4 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_fuel_pilot",
+      "nameIt": "Quantità iniezione Pilota",
+      "shortNameIt": "Q. Pilota",
+      "categoryIt": "Iniezione 5 Stadi",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18C9",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.00305185,
+      "offset": 0.0,
+      "unit": "mm³/ciclo",
+      "minValid": 0.0,
+      "maxValid": 30.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "ecuEstimate",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18C9 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_fuel_pre",
+      "nameIt": "Quantità iniezione Pre",
+      "shortNameIt": "Q. Pre",
+      "categoryIt": "Iniezione 5 Stadi",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18CA",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.00305185,
+      "offset": 0.0,
+      "unit": "mm³/ciclo",
+      "minValid": 0.0,
+      "maxValid": 50.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "ecuEstimate",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18CA (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_fuel_main",
+      "nameIt": "Quantità iniezione Principale",
+      "shortNameIt": "Q. Main",
+      "categoryIt": "Iniezione 5 Stadi",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18CF",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.00305185,
+      "offset": 0.0,
+      "unit": "mm³/ciclo",
+      "minValid": 0.0,
+      "maxValid": 120.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "ecuEstimate",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18CF (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_fuel_post",
+      "nameIt": "Quantità iniezione Post",
+      "shortNameIt": "Q. Post",
+      "categoryIt": "Iniezione 5 Stadi",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18CD",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.00305185,
+      "offset": 0.0,
+      "unit": "mm³/ciclo",
+      "minValid": 0.0,
+      "maxValid": 60.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "ecuEstimate",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18CD (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_fuel_after",
+      "nameIt": "Quantità post-iniezione DPF (After)",
+      "shortNameIt": "Q. After",
+      "categoryIt": "Iniezione 5 Stadi",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18CC",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.00305185,
+      "offset": 0.0,
+      "unit": "mm³/ciclo",
+      "minValid": 0.0,
+      "maxValid": 60.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "ecuEstimate",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18CC (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_fuel_req_total",
+      "nameIt": "Quantità gasolio richiesta totale",
+      "shortNameIt": "Q. Obiet.",
+      "categoryIt": "Iniezione 5 Stadi",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18CE",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.00305185,
+      "offset": 0.0,
+      "unit": "mm³/ciclo",
+      "minValid": 0.0,
+      "maxValid": 120.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "commandedTarget",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18CE (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_inj_time_pilot",
+      "nameIt": "Tempo energizzazione Pilota",
+      "shortNameIt": "T. Pilota",
+      "categoryIt": "Iniezione 5 Stadi",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18D3",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.001,
+      "offset": 0.0,
+      "unit": "ms",
+      "minValid": 0.0,
+      "maxValid": 5.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "commandedTarget",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18D3 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_inj_time_pre",
+      "nameIt": "Tempo energizzazione Pre",
+      "shortNameIt": "T. Pre",
+      "categoryIt": "Iniezione 5 Stadi",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18D4",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.001,
+      "offset": 0.0,
+      "unit": "ms",
+      "minValid": 0.0,
+      "maxValid": 5.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "commandedTarget",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18D4 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_inj_time_main",
+      "nameIt": "Tempo energizzazione Principale",
+      "shortNameIt": "T. Main",
+      "categoryIt": "Iniezione 5 Stadi",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18D8",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.001,
+      "offset": 0.0,
+      "unit": "ms",
+      "minValid": 0.0,
+      "maxValid": 10.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "commandedTarget",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18D8 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_inj_time_post",
+      "nameIt": "Tempo energizzazione Post",
+      "shortNameIt": "T. Post",
+      "categoryIt": "Iniezione 5 Stadi",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18D7",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.001,
+      "offset": 0.0,
+      "unit": "ms",
+      "minValid": 0.0,
+      "maxValid": 10.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "commandedTarget",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18D7 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_inj_time_after",
+      "nameIt": "Tempo energizzazione After (DPF)",
+      "shortNameIt": "T. After",
+      "categoryIt": "Iniezione 5 Stadi",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18D6",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.001,
+      "offset": 0.0,
+      "unit": "ms",
+      "minValid": 0.0,
+      "maxValid": 10.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "commandedTarget",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18D6 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_dpf_mean_regen_temp",
+      "nameIt": "Temperatura media rigenerazioni DPF",
+      "shortNameIt": "T. Media Rigen.",
+      "categoryIt": "DPF",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "3808",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.02,
+      "offset": -40.0,
+      "unit": "°C",
+      "minValid": -40.0,
+      "maxValid": 900.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "ecuEstimate",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x3808 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_dpf_forced_regen_state",
+      "nameIt": "Stato rigenerazione DPF forzata",
+      "shortNameIt": "Stato Rigen. F.",
+      "categoryIt": "DPF",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18EC",
+      "expectedByteCount": 1,
+      "byteOffset": 0,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "stato",
+      "minValid": 0.0,
+      "maxValid": 255.0,
+      "invalidRawSentinels": [],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18EC (len=1B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_throttle_1",
+      "nameIt": "Posizione farfalla motorizzata TVA 1",
+      "shortNameIt": "TVA 1",
+      "categoryIt": "Aria & Aspirazione",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "1924",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.001525902,
+      "offset": 0.0,
+      "unit": "%",
+      "minValid": 0.0,
+      "maxValid": 100.0,
+      "invalidRawSentinels": [],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x1924 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_throttle_2",
+      "nameIt": "Posizione farfalla motorizzata TVA 2",
+      "shortNameIt": "TVA 2",
+      "categoryIt": "Aria & Aspirazione",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "1925",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.001525902,
+      "offset": 0.0,
+      "unit": "%",
+      "minValid": 0.0,
+      "maxValid": 100.0,
+      "invalidRawSentinels": [],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x1925 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_egr_aperture_raw",
+      "nameIt": "Apertura valvola EGR (% diretta)",
+      "shortNameIt": "EGR Aper.",
+      "categoryIt": "Aria & Aspirazione",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "189A",
+      "expectedByteCount": 1,
+      "byteOffset": 0,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.1953125,
+      "offset": 0.0,
+      "unit": "%",
+      "minValid": 0.0,
+      "maxValid": 100.0,
+      "invalidRawSentinels": [],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x189A (len=1B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_maf_air_temp",
+      "nameIt": "Temperatura aria debimetro MAF",
+      "shortNameIt": "T. Aria MAF",
+      "categoryIt": "Temperature",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "193F",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.02,
+      "offset": -40.0,
+      "unit": "°C",
+      "minValid": -40.0,
+      "maxValid": 120.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x193F (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_map_voltage",
+      "nameIt": "Tensione sensore MAP turbo (0–5V)",
+      "shortNameIt": "V. MAP",
+      "categoryIt": "Turbo & Sovralimentazione",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "195B",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.0001,
+      "offset": 0.0,
+      "unit": "V",
+      "minValid": 0.0,
+      "maxValid": 5.2,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x195B (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      },
+      "voltageOrigin": "sensor5VReference"
+    },
+    {
+      "id": "ecm_iat_voltage",
+      "nameIt": "Tensione sensore IAT aspirazione (0–5V)",
+      "shortNameIt": "V. IAT",
+      "categoryIt": "Temperature",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "1936",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.0001,
+      "offset": 0.0,
+      "unit": "V",
+      "minValid": 0.0,
+      "maxValid": 5.2,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x1936 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      },
+      "voltageOrigin": "sensor5VReference"
+    },
+    {
+      "id": "ecm_fuel_consumption_lh",
+      "nameIt": "Consumo istantaneo carburante (ECM)",
+      "shortNameIt": "Consumo",
+      "categoryIt": "Iniezione & Rail",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "1942",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.0004,
+      "offset": 0.0,
+      "unit": "L/h",
+      "minValid": 0.0,
+      "maxValid": 80.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "ecuEstimate",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x1942 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_glow_plug_cmd",
+      "nameIt": "Comando modulo candelette",
+      "shortNameIt": "Candelette",
+      "categoryIt": "Motore",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "190B",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.001525902,
+      "offset": 0.0,
+      "unit": "%",
+      "minValid": 0.0,
+      "maxValid": 100.0,
+      "invalidRawSentinels": [],
+      "signalKind": "commandedTarget",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x190B (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_fuel_water_sensor",
+      "nameIt": "Sensore presenza acqua filtro gasolio",
+      "shortNameIt": "Acqua Gasolio",
+      "categoryIt": "Iniezione & Rail",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18FF",
+      "expectedByteCount": 1,
+      "byteOffset": 0,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "stato",
+      "minValid": 0.0,
+      "maxValid": 255.0,
+      "invalidRawSentinels": [],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x18FF (len=1B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_ac_pressure",
+      "nameIt": "Pressione circuito climatizzatore A/C",
+      "shortNameIt": "P. Clima A/C",
+      "categoryIt": "Ausiliari",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "192F",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.01,
+      "offset": 0.0,
+      "unit": "bar",
+      "minValid": 0.0,
+      "maxValid": 40.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x192F (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_gear",
+      "nameIt": "Marcia inserita letta da ECM",
+      "shortNameIt": "Marcia",
+      "categoryIt": "Motore",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "192D",
+      "expectedByteCount": 1,
+      "byteOffset": 0,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "marcia",
+      "minValid": 0.0,
+      "maxValid": 15.0,
+      "invalidRawSentinels": [],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x192D (len=1B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_oil_level_mm",
+      "nameIt": "Livello olio motore coppa",
+      "shortNameIt": "Liv. Olio mm",
+      "categoryIt": "Olio & Lubrificazione",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "194E",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.1,
+      "offset": 0.0,
+      "unit": "mm",
+      "minValid": 0.0,
+      "maxValid": 150.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x194E (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      },
+      "independentPhysicalCheckIt": "Verificare livello reale su astina meccanica a caldo."
+    },
+    {
+      "id": "ecm_oil_low_press_time",
+      "nameIt": "Tempo marcia con bassa pressione olio",
+      "shortNameIt": "T. Bassa P. Olio",
+      "categoryIt": "Olio & Lubrificazione",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "3969",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "s",
+      "minValid": 0.0,
+      "maxValid": 65000.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x3969 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_oil_changes_count",
+      "nameIt": "Contatore cambi olio registrati",
+      "shortNameIt": "N° Tagliandi",
+      "categoryIt": "Olio & Lubrificazione",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "380C",
+      "expectedByteCount": 1,
+      "byteOffset": 0,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "cambi",
+      "minValid": 0.0,
+      "maxValid": 250.0,
+      "invalidRawSentinels": [],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x380C (len=1B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_oil_last_change_km",
+      "nameIt": "Odometro all'ultimo cambio olio",
+      "shortNameIt": "Km Ult. Olio",
+      "categoryIt": "Olio & Lubrificazione",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "380E",
+      "expectedByteCount": 3,
+      "byteOffset": 0,
+      "lengthBytes": 3,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.1,
+      "offset": 0.0,
+      "unit": "km",
+      "minValid": 0.0,
+      "maxValid": 1200000.0,
+      "invalidRawSentinels": [
+        16777215
+      ],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x380E (len=3B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_oil_next_change_km",
+      "nameIt": "Distanza residua al prossimo cambio olio",
+      "shortNameIt": "Km Pross. Olio",
+      "categoryIt": "Olio & Lubrificazione",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "3810",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 10.0,
+      "offset": 0.0,
+      "unit": "km",
+      "minValid": 0.0,
+      "maxValid": 65000.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "ecuEstimate",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x3810 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_last_prog_odometer",
+      "nameIt": "Odometro ultima programmazione Flash",
+      "shortNameIt": "Km Ult. Flash",
+      "categoryIt": "Identità & Contatori",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "2002",
+      "expectedByteCount": 3,
+      "byteOffset": 0,
+      "lengthBytes": 3,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.1,
+      "offset": 0.0,
+      "unit": "km",
+      "minValid": 0.0,
+      "maxValid": 1200000.0,
+      "invalidRawSentinels": [
+        16777215
+      ],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x2002 (len=3B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_prog_counter",
+      "nameIt": "Numero programmazioni centralina (Flash)",
+      "shortNameIt": "N° Scritture",
+      "categoryIt": "Identità & Contatori",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "2003",
+      "expectedByteCount": 1,
+      "byteOffset": 0,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "scritture",
+      "minValid": 0.0,
+      "maxValid": 250.0,
+      "invalidRawSentinels": [],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x2003 (len=1B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_overrev_counter",
+      "nameIt": "Contatore eventi fuorigiri",
+      "shortNameIt": "N° Fuorigiri",
+      "categoryIt": "Identità & Contatori",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "2004",
+      "expectedByteCount": 1,
+      "byteOffset": 0,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "eventi",
+      "minValid": 0.0,
+      "maxValid": 250.0,
+      "invalidRawSentinels": [],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x2004 (len=1B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_max_rpm_history",
+      "nameIt": "Regime massimo registrato in memoria",
+      "shortNameIt": "Max Giri Stor.",
+      "categoryIt": "Identità & Contatori",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "2005",
+      "expectedByteCount": 1,
+      "byteOffset": 0,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 25.0,
+      "offset": 0.0,
+      "unit": "giri/min",
+      "minValid": 0.0,
+      "maxValid": 6375.0,
+      "invalidRawSentinels": [],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x2005 (len=1B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_overrev_time_s",
+      "nameIt": "Tempo cumulato in fuorigiri",
+      "shortNameIt": "T. Fuorigiri",
+      "categoryIt": "Identità & Contatori",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "2006",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.01,
+      "offset": 0.0,
+      "unit": "s",
+      "minValid": 0.0,
+      "maxValid": 655.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x2006 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "ecm_time_on_min",
+      "nameIt": "Tempo totale funzionamento chiave/motore",
+      "shortNameIt": "Ore/Min T-ON",
+      "categoryIt": "Identità & Contatori",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "1009",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.25,
+      "offset": 0.0,
+      "unit": "min",
+      "minValid": 0.0,
+      "maxValid": 20000.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "Tabella UDS $22 EDC17C69 10SW043727",
+        "sectionOrPage": "DID 0x1009 (len=2B, sess=0x01)",
+        "version": "10SW043727",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm EDC17C69",
+        "testResult": "Verificato in tabella binaria + replay"
+      }
+    },
+    {
+      "id": "obd_speed_010d",
+      "nameIt": "Velocità veicolo (OBD-II SAE J1979)",
+      "shortNameIt": "Vel. OBD",
+      "categoryIt": "Motore",
+      "ecu": "OBD",
+      "canRequestHeader": "18DB33F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "01",
+      "didOrPidHex": "0D",
+      "expectedByteCount": 1,
+      "byteOffset": 0,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "km/h",
+      "minValid": 0.0,
+      "maxValid": 255.0,
+      "invalidRawSentinels": [],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "standardSAEISO",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "SAE J1979 PID $0D",
+        "sectionOrPage": "Mode $01 PID $0D",
+        "version": "J1979-202505",
+        "date": "2025-05",
+        "applicability": "Universale OBD-II",
+        "testResult": "Standard SAE"
+      }
+    },
+    {
+      "id": "tcm_gearbox_oil_temp",
+      "nameIt": "Temperatura olio cambio automatico ZF 8HP",
+      "shortNameIt": "T. Olio AT8",
+      "categoryIt": "Cambio AT8 & DNA",
+      "ecu": "TCM",
+      "canRequestHeader": "18DA18F1",
+      "canResponseHeader": "18DAF118",
+      "serviceHex": "22",
+      "didOrPidHex": "04FE",
+      "expectedByteCount": 1,
+      "byteOffset": 0,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": -40.0,
+      "unit": "°C",
+      "minValid": -40.0,
+      "maxValid": 180.0,
+      "invalidRawSentinels": [
+        255
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "independentPhysicalCheckIt": "Verifica livello fluido cambio AT8 ZF obbligatoria nella finestra termica 30–50 °C.",
+      "sourceReference": {
+        "sourceName": "Giulia-Stelvio PIDs TCM ZF 8HP (18DA18F1)",
+        "sectionOrPage": "DID 0x04FE (A - 40 °C)",
+        "version": "1.0",
+        "date": "2026-11-27",
+        "applicability": "Stelvio Giorgio AT8 ZF 8HP50/75",
+        "testResult": "Verificato in catalogo open + replay"
+      }
+    },
+    {
+      "id": "tcm_torque_nm",
+      "nameIt": "Coppia motore all'ingresso cambio ZF 8HP",
+      "shortNameIt": "Coppia AT8",
+      "categoryIt": "Cambio AT8 & DNA",
+      "ecu": "TCM",
+      "canRequestHeader": "18DA18F1",
+      "canResponseHeader": "18DAF118",
+      "serviceHex": "22",
+      "didOrPidHex": "1018",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": -500.0,
+      "unit": "Nm",
+      "minValid": -250.0,
+      "maxValid": 900.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "ecuEstimate",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Giulia-Stelvio PIDs TCM ZF 8HP (18DA18F1)",
+        "sectionOrPage": "DID 0x1018 ((A*256+B)-500) Nm",
+        "version": "1.0",
+        "date": "2026-11-27",
+        "applicability": "Stelvio Giorgio AT8 ZF 8HP",
+        "testResult": "Verificato in catalogo open + replay"
+      }
+    },
+    {
+      "id": "tcm_dna_mode",
+      "nameIt": "Selettore Alfa DNA (Dinamico/Naturale/Advanced)",
+      "shortNameIt": "Alfa DNA",
+      "categoryIt": "Cambio AT8 & DNA",
+      "ecu": "TCM",
+      "canRequestHeader": "18DA18F1",
+      "canResponseHeader": "18DAF118",
+      "serviceHex": "22",
+      "didOrPidHex": "0518",
+      "expectedByteCount": 1,
+      "byteOffset": 0,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "modo",
+      "minValid": 0.0,
+      "maxValid": 250.0,
+      "invalidRawSentinels": [
+        255
+      ],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Giulia-Stelvio PIDs TCM (18DA18F1)",
+        "sectionOrPage": "DID 0x0518 byte A",
+        "version": "1.0",
+        "date": "2026-11-27",
+        "applicability": "Stelvio Giorgio AT8",
+        "testResult": "Verificato in catalogo open + replay"
+      }
+    },
+    {
+      "id": "bcm_voltage_module",
+      "nameIt": "Tensione alimentazione Body Computer (BCM)",
+      "shortNameIt": "V. BCM",
+      "categoryIt": "Alimentazione",
+      "ecu": "BCM",
+      "canRequestHeader": "18DA40F1",
+      "canResponseHeader": "18DAF140",
+      "serviceHex": "22",
+      "didOrPidHex": "1004",
+      "expectedByteCount": 1,
+      "byteOffset": 0,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.1,
+      "offset": 0.0,
+      "unit": "V",
+      "minValid": 6.0,
+      "maxValid": 16.5,
+      "invalidRawSentinels": [
+        255
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "voltageOrigin": "bcmModule221004",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Giulia-Stelvio PIDs BCM (18DA40F1)",
+        "sectionOrPage": "DID 0x1004 (A/10 V)",
+        "version": "1.0",
+        "date": "2026-11-27",
+        "applicability": "Stelvio Giorgio BCM Marelli",
+        "testResult": "Verificato in catalogo open + replay"
+      }
+    },
+    {
+      "id": "bcm_soc_ibs",
+      "nameIt": "Stato di carica batteria SoC (sensore IBS)",
+      "shortNameIt": "SoC IBS",
+      "categoryIt": "Alimentazione",
+      "ecu": "BCM",
+      "canRequestHeader": "18DA40F1",
+      "canResponseHeader": "18DAF140",
+      "serviceHex": "22",
+      "didOrPidHex": "1005",
+      "expectedByteCount": 13,
+      "byteOffset": 1,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "%",
+      "minValid": 0.0,
+      "maxValid": 100.0,
+      "invalidRawSentinels": [
+        255
+      ],
+      "signalKind": "ecuEstimate",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Giulia-Stelvio PIDs BCM (18DA40F1)",
+        "sectionOrPage": "DID 0x1005 byte B (deduplicato)",
+        "version": "1.0",
+        "date": "2026-11-27",
+        "applicability": "Stelvio Giorgio IBS",
+        "testResult": "Verificato in traccia multi-segnale"
+      }
+    },
+    {
+      "id": "bcm_temp_ibs",
+      "nameIt": "Temperatura batteria IBS (vano baule)",
+      "shortNameIt": "T. Batt IBS",
+      "categoryIt": "Alimentazione",
+      "ecu": "BCM",
+      "canRequestHeader": "18DA40F1",
+      "canResponseHeader": "18DAF140",
+      "serviceHex": "22",
+      "didOrPidHex": "1005",
+      "expectedByteCount": 13,
+      "byteOffset": 6,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": -40.0,
+      "unit": "°C",
+      "minValid": -40.0,
+      "maxValid": 90.0,
+      "invalidRawSentinels": [
+        255
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Giulia-Stelvio PIDs BCM (18DA40F1)",
+        "sectionOrPage": "DID 0x1005 byte G - 40 °C (deduplicato)",
+        "version": "1.0",
+        "date": "2026-11-27",
+        "applicability": "Stelvio Giorgio IBS",
+        "testResult": "Verificato in traccia multi-segnale"
+      }
+    },
+    {
+      "id": "bcm_current_ibs",
+      "nameIt": "Corrente carica/scarica batteria IBS",
+      "shortNameIt": "Corrente IBS",
+      "categoryIt": "Alimentazione",
+      "ecu": "BCM",
+      "canRequestHeader": "18DA40F1",
+      "canResponseHeader": "18DAF140",
+      "serviceHex": "22",
+      "didOrPidHex": "1005",
+      "expectedByteCount": 13,
+      "byteOffset": 11,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.008,
+      "offset": -262.144,
+      "unit": "A",
+      "minValid": -250.0,
+      "maxValid": 250.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Giulia-Stelvio PIDs BCM (18DA40F1)",
+        "sectionOrPage": "DID 0x1005 byte L,M ((LM - 32768)*0.008 A, deduplicato)",
+        "version": "1.0",
+        "date": "2026-11-27",
+        "applicability": "Stelvio Giorgio IBS",
+        "testResult": "Verificato in traccia multi-segnale"
+      }
+    },
+    {
+      "id": "tpms_press_fl",
+      "nameIt": "Pressione pneumatico Ant. Sinistro (TPMS)",
+      "shortNameIt": "TPMS AS bar",
+      "categoryIt": "Pneumatici TPMS",
+      "ecu": "RFHUB",
+      "canRequestHeader": "18DAC7F1",
+      "canResponseHeader": "18DAF1C7",
+      "serviceHex": "22",
+      "didOrPidHex": "40B1",
+      "expectedByteCount": 5,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.001,
+      "offset": 0.0,
+      "unit": "bar",
+      "minValid": 0.5,
+      "maxValid": 4.5,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Giulia-Stelvio PIDs RFHUB (18DAC7F1)",
+        "sectionOrPage": "DID 0x40B1 byte A,B / 1000 bar",
+        "version": "1.0",
+        "date": "2026-11-27",
+        "applicability": "Stelvio Giorgio con TPMS diretto",
+        "testResult": "Verificato in catalogo open + replay"
+      }
+    },
+    {
+      "id": "tpms_temp_fl",
+      "nameIt": "Temperatura pneumatico Ant. Sinistro (TPMS)",
+      "shortNameIt": "TPMS AS °C",
+      "categoryIt": "Pneumatici TPMS",
+      "ecu": "RFHUB",
+      "canRequestHeader": "18DAC7F1",
+      "canResponseHeader": "18DAF1C7",
+      "serviceHex": "22",
+      "didOrPidHex": "40B1",
+      "expectedByteCount": 5,
+      "byteOffset": 4,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": -50.0,
+      "unit": "°C",
+      "minValid": -40.0,
+      "maxValid": 120.0,
+      "invalidRawSentinels": [
+        255
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Giulia-Stelvio PIDs RFHUB (18DAC7F1)",
+        "sectionOrPage": "DID 0x40B1 byte E - 50 °C (deduplicato)",
+        "version": "1.0",
+        "date": "2026-11-27",
+        "applicability": "Stelvio Giorgio con TPMS diretto",
+        "testResult": "Verificato in catalogo open + replay"
+      }
+    },
+    {
+      "id": "tpms_press_fr",
+      "nameIt": "Pressione pneumatico Ant. Destro (TPMS)",
+      "shortNameIt": "TPMS AD bar",
+      "categoryIt": "Pneumatici TPMS",
+      "ecu": "RFHUB",
+      "canRequestHeader": "18DAC7F1",
+      "canResponseHeader": "18DAF1C7",
+      "serviceHex": "22",
+      "didOrPidHex": "40B2",
+      "expectedByteCount": 5,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.001,
+      "offset": 0.0,
+      "unit": "bar",
+      "minValid": 0.5,
+      "maxValid": 4.5,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Giulia-Stelvio PIDs RFHUB (18DAC7F1)",
+        "sectionOrPage": "DID 0x40B2 byte A,B / 1000 bar",
+        "version": "1.0",
+        "date": "2026-11-27",
+        "applicability": "Stelvio Giorgio con TPMS diretto",
+        "testResult": "Verificato in catalogo open + replay"
+      }
+    },
+    {
+      "id": "tpms_temp_fr",
+      "nameIt": "Temperatura pneumatico Ant. Destro (TPMS)",
+      "shortNameIt": "TPMS AD °C",
+      "categoryIt": "Pneumatici TPMS",
+      "ecu": "RFHUB",
+      "canRequestHeader": "18DAC7F1",
+      "canResponseHeader": "18DAF1C7",
+      "serviceHex": "22",
+      "didOrPidHex": "40B2",
+      "expectedByteCount": 5,
+      "byteOffset": 4,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": -50.0,
+      "unit": "°C",
+      "minValid": -40.0,
+      "maxValid": 120.0,
+      "invalidRawSentinels": [
+        255
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Giulia-Stelvio PIDs RFHUB (18DAC7F1)",
+        "sectionOrPage": "DID 0x40B2 byte E - 50 °C (deduplicato)",
+        "version": "1.0",
+        "date": "2026-11-27",
+        "applicability": "Stelvio Giorgio con TPMS diretto",
+        "testResult": "Verificato in catalogo open + replay"
+      }
+    },
+    {
+      "id": "tpms_press_rl",
+      "nameIt": "Pressione pneumatico Post. Sinistro (TPMS)",
+      "shortNameIt": "TPMS PS bar",
+      "categoryIt": "Pneumatici TPMS",
+      "ecu": "RFHUB",
+      "canRequestHeader": "18DAC7F1",
+      "canResponseHeader": "18DAF1C7",
+      "serviceHex": "22",
+      "didOrPidHex": "40B3",
+      "expectedByteCount": 5,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.001,
+      "offset": 0.0,
+      "unit": "bar",
+      "minValid": 0.5,
+      "maxValid": 4.5,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Giulia-Stelvio PIDs RFHUB (18DAC7F1)",
+        "sectionOrPage": "DID 0x40B3 byte A,B / 1000 bar",
+        "version": "1.0",
+        "date": "2026-11-27",
+        "applicability": "Stelvio Giorgio con TPMS diretto",
+        "testResult": "Verificato in catalogo open + replay"
+      }
+    },
+    {
+      "id": "tpms_temp_rl",
+      "nameIt": "Temperatura pneumatico Post. Sinistro (TPMS)",
+      "shortNameIt": "TPMS PS °C",
+      "categoryIt": "Pneumatici TPMS",
+      "ecu": "RFHUB",
+      "canRequestHeader": "18DAC7F1",
+      "canResponseHeader": "18DAF1C7",
+      "serviceHex": "22",
+      "didOrPidHex": "40B3",
+      "expectedByteCount": 5,
+      "byteOffset": 4,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": -50.0,
+      "unit": "°C",
+      "minValid": -40.0,
+      "maxValid": 120.0,
+      "invalidRawSentinels": [
+        255
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Giulia-Stelvio PIDs RFHUB (18DAC7F1)",
+        "sectionOrPage": "DID 0x40B3 byte E - 50 °C (deduplicato)",
+        "version": "1.0",
+        "date": "2026-11-27",
+        "applicability": "Stelvio Giorgio con TPMS diretto",
+        "testResult": "Verificato in catalogo open + replay"
+      }
+    },
+    {
+      "id": "tpms_press_rr",
+      "nameIt": "Pressione pneumatico Post. Destro (TPMS)",
+      "shortNameIt": "TPMS PD bar",
+      "categoryIt": "Pneumatici TPMS",
+      "ecu": "RFHUB",
+      "canRequestHeader": "18DAC7F1",
+      "canResponseHeader": "18DAF1C7",
+      "serviceHex": "22",
+      "didOrPidHex": "40B4",
+      "expectedByteCount": 5,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.001,
+      "offset": 0.0,
+      "unit": "bar",
+      "minValid": 0.5,
+      "maxValid": 4.5,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Giulia-Stelvio PIDs RFHUB (18DAC7F1)",
+        "sectionOrPage": "DID 0x40B4 byte A,B / 1000 bar",
+        "version": "1.0",
+        "date": "2026-11-27",
+        "applicability": "Stelvio Giorgio con TPMS diretto",
+        "testResult": "Verificato in catalogo open + replay"
+      }
+    },
+    {
+      "id": "tpms_temp_rr",
+      "nameIt": "Temperatura pneumatico Post. Destro (TPMS)",
+      "shortNameIt": "TPMS PD °C",
+      "categoryIt": "Pneumatici TPMS",
+      "ecu": "RFHUB",
+      "canRequestHeader": "18DAC7F1",
+      "canResponseHeader": "18DAF1C7",
+      "serviceHex": "22",
+      "didOrPidHex": "40B4",
+      "expectedByteCount": 5,
+      "byteOffset": 4,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": -50.0,
+      "unit": "°C",
+      "minValid": -40.0,
+      "maxValid": 120.0,
+      "invalidRawSentinels": [
+        255
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Giulia-Stelvio PIDs RFHUB (18DAC7F1)",
+        "sectionOrPage": "DID 0x40B4 byte E - 50 °C (deduplicato)",
+        "version": "1.0",
+        "date": "2026-11-27",
+        "applicability": "Stelvio Giorgio con TPMS diretto",
+        "testResult": "Verificato in catalogo open + replay"
+      }
+    },
+    {
+      "id": "calc_power_cv",
+      "nameIt": "[CALCOLATO] Potenza istantanea stimata (da Coppia TCM × Giri)",
+      "shortNameIt": "Potenza CV",
+      "categoryIt": "Cambio AT8 & DNA",
+      "ecu": "APP",
+      "canRequestHeader": "18DA18F1",
+      "canResponseHeader": "18DAF118",
+      "serviceHex": "CALC",
+      "didOrPidHex": "PWR",
+      "expectedByteCount": 0,
+      "byteOffset": 0,
+      "lengthBytes": 0,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "CV",
+      "minValid": 0.0,
+      "maxValid": 450.0,
+      "invalidRawSentinels": [],
+      "signalKind": "appCalculated",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Calcolo locale StelvioDiag",
+        "sectionOrPage": "Coppia_AT8(221018) * RPM(221000) / 9549 * 1.35962",
+        "version": "1.1",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm AT8",
+        "testResult": "Verificato a costo zero bus CAN"
+      }
+    },
+    {
+      "id": "calc_boost_rel_bar",
+      "nameIt": "[CALCOLATO] Pressione turbo relativa (MAP − Barometrica)",
+      "shortNameIt": "Turbo Rel.",
+      "categoryIt": "Turbo & Sovralimentazione",
+      "ecu": "APP",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "CALC",
+      "didOrPidHex": "BST",
+      "expectedByteCount": 0,
+      "byteOffset": 0,
+      "lengthBytes": 0,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "bar rel",
+      "minValid": -0.5,
+      "maxValid": 3.0,
+      "invalidRawSentinels": [],
+      "signalKind": "appCalculated",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Calcolo locale StelvioDiag",
+        "sectionOrPage": "(Boost_abs(22195A) - P_atm(221956)) / 1000",
+        "version": "1.1",
+        "date": "2026-11-27",
+        "applicability": "Stelvio 2.2 JTDm",
+        "testResult": "Verificato a costo zero bus CAN"
       }
     },
     {
@@ -1494,10 +3899,14 @@
       "unit": "%",
       "minValid": 0.0,
       "maxValid": 100.0,
-      "invalidRawSentinels": [255],
+      "invalidRawSentinels": [
+        255
+      ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "notApplicableVariant",
-      "applicableVariants": ["stelvio-949-22jtdm-e6d-scr"],
+      "applicableVariants": [
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
       "sourceReference": {
         "sourceName": "MultiECUScan 5.5 + Verifica SW 10SW043727 (Euro 6b NSC)",
         "sectionOrPage": "Modulo Urea/AdBlue Continental — assente su Euro 6b 10SW021276/10SW043727",

@@ -38,7 +38,33 @@ struct LiveTelemetryView: View {
                         .disabled(markerText.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
 
+                    Picker("Modalità campionamento BLE", selection: $viewModel.pollingScheduleMode) {
+                        ForEach(PollingScheduleMode.allCases, id: \.self) { m in
+                            Text(m.rawValue).tag(m)
+                        }
+                    }
+
+                    Toggle("Frame-Count Hint ELM327 (' 1' su Single-Frame)", isOn: $viewModel.useFrameCountOptimization)
                     Toggle("Mostra variabili candidate / non applicabili", isOn: $viewModel.showCandidateVariables)
+                }
+
+                Section("Preset Cruscotto Rapido (1-Tap)") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(TelemetryPreset.allCases) { preset in
+                                Button(preset.rawValue) {
+                                    viewModel.applyPreset(preset)
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(viewModel.selectedTelemetryPreset == preset ? .blue : .secondary)
+                                .font(.caption.bold())
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+
+                    TextField("Filtra parametri (es. DPF, rail, IMA, TPMS, IBS, after...)", text: $viewModel.parameterSearchText)
+                        .font(.caption)
                 }
 
                 if !viewModel.sampleHistory.isEmpty {
@@ -161,10 +187,15 @@ struct LiveTelemetryView: View {
     }
 
     private func showCandidateFilter(catalog: DiagnosticCatalogBundle) -> [ParameterDefinition] {
-        if viewModel.showCandidateVariables {
-            return catalog.parameters
+        let base = viewModel.showCandidateVariables ? catalog.parameters : catalog.verifiedParameters
+        let q = viewModel.parameterSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return base }
+        return base.filter {
+            $0.nameIt.lowercased().contains(q)
+                || $0.categoryIt.lowercased().contains(q)
+                || $0.didOrPidHex.lowercased().contains(q)
+                || $0.ecu.lowercased().contains(q)
         }
-        return catalog.verifiedParameters
     }
 
     private func effectiveFreshness(sample: SamplePoint?, health: ChannelHealth?) -> SampleFreshness {

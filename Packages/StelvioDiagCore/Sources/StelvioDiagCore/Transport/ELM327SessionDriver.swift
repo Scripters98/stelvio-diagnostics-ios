@@ -9,18 +9,19 @@ public actor ELM327SessionDriver {
     public private(set) var interpreterState: ELMInterpreterState = .uninitialized
     public private(set) var supportedStandardPIDs: Set<String> = []
     public private(set) var channelHealth: [String: ChannelHealth] = [:]
+    private var latestValuesCache: [String: Double] = [:]
 
     public init(transport: DiagnosticTransportProtocol) {
         self.transport = transport
     }
 
-    /// Inizializza ELM327 per Alfa Romeo Stelvio (ATSP7 = ISO 15765-4 CAN 29-bit 500 kbps).
+    /// Inizializza ELM327 per Alfa Romeo Stelvio (ATAT1 adaptive timing + ATST32 200 ms + ATSP7 CAN 29-bit 500 kbps).
     public func initializeELM() async throws -> ELMInterpreterState {
         interpreterState = .resetting
         let atzResp = try await transport.sendCommand("ATZ", timeoutSec: 3.0)
         let elmVer = atzResp.replacingOccurrences(of: ">", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let initSteps = ["ATE0", "ATL0", "ATS0", "ATH1", "ATCAF1", "ATSP7", "ATST64"]
+        let initSteps = ["ATE0", "ATL0", "ATS0", "ATH1", "ATCAF1", "ATAT1", "ATST32", "ATSP7"]
         var unsupported: [String] = []
 
         for step in initSteps {
@@ -209,13 +210,13 @@ public actor ELM327SessionDriver {
         return (s?.isEmpty ?? true) ? nil : s
     }
 
-    /// Legge i DTC UDS (`$19 02 AF`) e OBD (`$03`, `$07`) con relativo Freeze Frame (`$02`) se presente.
+    /// Legge i DTC UDS (`$19 02 AF`) + Freeze Frame su ECM e, quando richiesto, su tutte le centraline C1-CAN raggiungibili.
     public func readDTCs(catalog: [DTCCatalogEntry]) async throws -> [DTCRecord] {
         var collected: [DTCRecord] = []
         try await setTargetHeaders(requestHeader: "18DA10F1", responseHeader: "18DAF110")
 
         if let rawUDS = try? await transport.sendCommand("1902AF", timeoutSec: 2.5) {
-            for msg in ISOTPReassembler.parseRawELMResponse(rawUDS) {
+            for msg in ISOTPReassembler.parseRawELMResponse(rawUDS, defaultHeader: "18DAF110") {
                 collected.append(contentsOf: DTCDecoder.decodeUDS1902(payload: msg.payload, ecu: "ECM", catalog: catalog))
             }
         }
@@ -233,96 +234,298 @@ public actor ELM327SessionDriver {
                 }
             }
         }
-        return collected
+
+        return await attachFreezeFrameIfAvailable(to: collected)
     }
 
-    /// Acquisisce un ciclo di campioni sui parametri selezionati e aggiorna latenza, Hz effettivi e campioni persi.
+    /// Scansiona in sequenza tutte le centraline C1-CAN accessibili (ECM, TCM, BCM, IPC, AWD, RFHUB) per leggere eventuali DTC di rete.
+    public func scanAllModulesDTCs(modules: [VehicleModuleSpec], catalog: [DTCCatalogEntry]) async -> [DTCRecord] {
+        var collected: [DTCRecord] = []
+        var seenIds = Set<String>()
+
+        for mod in modules where mod.id != "obd" && !mod.requiredAdapterCable.contains("A5") && !mod.requiredAdapterCable.contains("A6") {
+            let expectedResp = mod.responseHeader.contains("*") ? nil : mod.responseHeader
+            guard (try? await setTargetHeaders(requestHeader: mod.requestHeader, responseHeader: expectedResp)) != nil else { continue }
+            if let raw = try? await transport.sendCommand("1902AF", timeoutSec: 2.0) {
+                for msg in ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: mod.responseHeader) {
+                    let recs = DTCDecoder.decodeUDS1902(payload: msg.payload, ecu: mod.shortName, catalog: catalog)
+                    for r in recs where !seenIds.contains(r.id) {
+                        seenIds.insert(r.id)
+                        collected.append(r)
+                    }
+                }
+            }
+        }
+
+        if let ecmObd = try? await readDTCs(catalog: catalog) {
+            for r in ecmObd where !seenIds.contains(r.id) {
+                seenIds.insert(r.id)
+                collected.append(r)
+            }
+        }
+        return await attachFreezeFrameIfAvailable(to: collected)
+    }
+
+    /// Cancellazione DTC UDS (`$14 FF FF FF`) subordinata a motore spento, sblocco SGW e conferma manuale (zero retry automatici).
+    public func clearDTCs(
+        targetModules: [VehicleModuleSpec],
+        sgwState: SGWUnlockState,
+        rpm: Double?,
+        operatorConfirmed: Bool
+    ) async -> ProtectedOperationOutcome {
+        var blockers: [String] = []
+        if !sgwState.allowsProtectedWrites {
+            blockers.append("SGW bloccato: \(sgwState.labelIt)")
+        }
+        if let rpm, rpm > 50 {
+            blockers.append(String(format: "Motore acceso (%.0f giri/min): spegnere il motore e lasciare quadro MAR.", rpm))
+        }
+        if !operatorConfirmed {
+            blockers.append("Conferma esplicita dell'operatore mancante prima della cancellazione DTC.")
+        }
+        guard blockers.isEmpty else {
+            return .blocked(reasonsIt: blockers)
+        }
+
+        let snapshot: [String: String] = ["target": targetModules.map(\.shortName).joined(separator: ",")]
+        var clearedModules: [String] = []
+        for mod in targetModules where mod.id != "obd" && !mod.requiredAdapterCable.contains("A5") && !mod.requiredAdapterCable.contains("A6") {
+            do {
+                try await setTargetHeaders(requestHeader: mod.requestHeader, responseHeader: mod.responseHeader.contains("*") ? nil : mod.responseHeader)
+                let raw = try await transport.sendCommand("14FFFFFF", timeoutSec: 2.5)
+                let msgs = ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: mod.responseHeader)
+                if let first = msgs.first, first.payload.first == 0x54 {
+                    clearedModules.append(mod.shortName)
+                } else if let first = msgs.first, first.payload.count >= 3, first.payload[0] == 0x7F {
+                    return .interruptedUncertainOutcome(
+                        initialStateSnapshot: snapshot,
+                        failureIt: "\(mod.shortName) ha rifiutato $14 (\(UDSNegativeResponse.describe(nrc: first.payload[2]))).",
+                        recoveryProcedureIt: "Non ritentare automaticamente: rileggere DTC $19 02 e verificare stato SGW."
+                    )
+                }
+            } catch {
+                return .interruptedUncertainOutcome(
+                    initialStateSnapshot: snapshot,
+                    failureIt: "Interruzione comunicazione su \(mod.shortName): \(error.localizedDescription)",
+                    recoveryProcedureIt: "Rileggere DTC prima di ripetere il comando."
+                )
+            }
+        }
+        return .completedVerified(
+            initialStateSnapshot: snapshot,
+            finalCheckIt: "Cancellazione $14 confermata da: \(clearedModules.joined(separator: ", "))."
+        )
+    }
+
+    private func attachFreezeFrameIfAvailable(to dtcs: [DTCRecord]) async -> [DTCRecord] {
+        guard !dtcs.isEmpty else { return dtcs }
+        var ffEntries: [FreezeFrameEntry] = []
+        if (try? await setTargetHeaders(requestHeader: "18DA10F1", responseHeader: "18DAF110")) != nil,
+           let rawFF = try? await transport.sendCommand("1904FFFFFF01", timeoutSec: 2.0),
+           let msg = ISOTPReassembler.parseRawELMResponse(rawFF, defaultHeader: "18DAF110").first,
+           msg.payload.count >= 6, msg.payload[0] == 0x59, msg.payload[1] == 0x04 {
+            // Decodifica euristica dei DID comuni eventualmente restituiti nel snapshot 19 04 (10 00 RPM, 10 03 ECT)
+            let bytes = msg.payload
+            for idx in 0..<(bytes.count - 3) {
+                if bytes[idx] == 0x10 && bytes[idx + 1] == 0x00 {
+                    let rpm = Double((Int(bytes[idx + 2]) << 8) | Int(bytes[idx + 3])) * 0.25
+                    ffEntries.append(FreezeFrameEntry(labelIt: "Regime al guasto (1000)", valueFormatted: String(format: "%.0f giri/min", rpm)))
+                } else if bytes[idx] == 0x10 && bytes[idx + 1] == 0x03 {
+                    let ect = Double((Int(bytes[idx + 2]) << 8) | Int(bytes[idx + 3])) * 0.02 - 40.0
+                    ffEntries.append(FreezeFrameEntry(labelIt: "T. Refrigerante al guasto (1003)", valueFormatted: String(format: "%.1f °C", ect)))
+                }
+            }
+        }
+        guard !ffEntries.isEmpty else { return dtcs }
+        return dtcs.map { dtc in
+            guard dtc.ecu == "ECM" && dtc.freezeFrame.isEmpty else { return dtc }
+            return DTCRecord(
+                code: dtc.code,
+                titleIt: dtc.titleIt,
+                descriptionIt: dtc.descriptionIt,
+                ecu: dtc.ecu,
+                serviceOrigin: dtc.serviceOrigin,
+                statusByteHex: dtc.statusByteHex,
+                flags: dtc.flags,
+                severity: dtc.severity,
+                probableCausesIt: dtc.probableCausesIt,
+                requiredChecksIt: dtc.requiredChecksIt,
+                freezeFrame: ffEntries
+            )
+        }
+    }
+
+    /// Acquisisce un ciclo di campioni ottimizzato: raggruppamento per header CAN, deduplicazione di DID condivisi (es. IBS/TPMS), frame-count hint `" 1"`, priorità 3 livelli e calcolo canali derivati.
     public func pollParameters(
         _ params: [ParameterDefinition],
         sessionStart: Date,
-        totalChannelCount: Int? = nil
+        totalChannelCount: Int? = nil,
+        cycleIndex: Int = 0,
+        scheduleMode: PollingScheduleMode = .uniformEveryCycle,
+        useFrameCountOptimization: Bool = true
     ) async -> [SamplePoint] {
         var samples: [SamplePoint] = []
         let nowGlobal = Date()
+        let activeCount = totalChannelCount ?? params.count
 
-        for param in params {
-            var health = channelHealth[param.id] ?? ChannelHealth(parameterId: param.id)
-            if health.sessionStartDate == nil { health.sessionStartDate = sessionStart }
-            health.totalRequests += 1
-            health.activeChannelCount = totalChannelCount ?? params.count
+        let calculatedParams = params.filter { $0.serviceHex.uppercased() == "CALC" }
+        let busParams = params.filter { $0.serviceHex.uppercased() != "CALC" }
 
+        let scheduledBusParams: [ParameterDefinition]
+        if scheduleMode == .priorityOptimized {
+            scheduledBusParams = busParams.filter { param in
+                switch param.inferredPriorityTier {
+                case .fast: return true
+                case .medium: return (cycleIndex % 3) == 0
+                case .slow: return (cycleIndex % 10) == 0
+                }
+            }
+        } else {
+            scheduledBusParams = busParams
+        }
+
+        // Raggruppa per header ECU (ordine di prima comparsa) e deduplica i comandi identici preservando l'ordine relativo intra-ECU.
+        struct BusGroup {
+            let key: String
+            let representative: ParameterDefinition
+            var members: [ParameterDefinition]
+        }
+        var headerClusterOrder: [String] = []
+        var paramsByHeaderCluster: [String: [ParameterDefinition]] = [:]
+        for p in scheduledBusParams {
+            let hKey = "\(p.canRequestHeader)|\(p.canResponseHeader)"
+            if paramsByHeaderCluster[hKey] == nil {
+                headerClusterOrder.append(hKey)
+                paramsByHeaderCluster[hKey] = []
+            }
+            paramsByHeaderCluster[hKey]?.append(p)
+        }
+        var groupIndexByKey: [String: Int] = [:]
+        var groups: [BusGroup] = []
+        for hKey in headerClusterOrder {
+            for p in paramsByHeaderCluster[hKey] ?? [] {
+                let k = "\(hKey)|\(p.requestHexCommand)"
+                if let idx = groupIndexByKey[k] {
+                    groups[idx].members.append(p)
+                } else {
+                    groupIndexByKey[k] = groups.count
+                    groups.append(BusGroup(key: k, representative: p, members: [p]))
+                }
+            }
+        }
+
+        for group in groups {
+            let rep = group.representative
             let t0 = Date()
             do {
-                let expectedResp = param.canResponseHeader.contains("*") ? nil : param.canResponseHeader
-                try await setTargetHeaders(requestHeader: param.canRequestHeader, responseHeader: expectedResp)
-                let raw = try await transport.sendCommand(param.requestHexCommand, timeoutSec: 1.5)
+                let expectedResp = rep.canResponseHeader.contains("*") ? nil : rep.canResponseHeader
+                try await setTargetHeaders(requestHeader: rep.canRequestHeader, responseHeader: expectedResp)
+                let wireCommand = useFrameCountOptimization ? rep.optimizedELMCommand : rep.requestHexCommand
+                let raw = try await transport.sendCommand(wireCommand, timeoutSec: 1.5)
                 let latencyMs = Date().timeIntervalSince(t0) * 1000.0
-                let msgs = ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: param.canResponseHeader)
+                let msgs = ISOTPReassembler.parseRawELMResponse(raw, defaultHeader: rep.canResponseHeader)
+                let msg = msgs.first(where: { $0.canSourceHeader == rep.canResponseHeader || msgs.count == 1 }) ?? msgs.first
 
-                guard let msg = msgs.first(where: { $0.canSourceHeader == param.canResponseHeader || msgs.count == 1 }) ?? msgs.first else {
-                    health.droppedSamples += 1
-                    health.lastErrorIt = "Nessuna risposta ricevuta"
-                    channelHealth[param.id] = health
-                    samples.append(SamplePoint(parameterId: param.id, elapsedSec: Date().timeIntervalSince(sessionStart), value: nil, rawHex: "", latencyMs: latencyMs, freshness: .missing(reasonIt: "Nessuna risposta")))
-                    continue
-                }
+                for param in group.members {
+                    var health = channelHealth[param.id] ?? ChannelHealth(parameterId: param.id)
+                    if health.sessionStartDate == nil { health.sessionStartDate = sessionStart }
+                    health.totalRequests += 1
+                    health.activeChannelCount = activeCount
 
-                if msg.isTruncated {
-                    health.droppedSamples += 1
-                    health.lastErrorIt = msg.errorReasonIt ?? "Risposta troncata"
-                    channelHealth[param.id] = health
-                    samples.append(SamplePoint(parameterId: param.id, elapsedSec: Date().timeIntervalSince(sessionStart), value: nil, rawHex: msg.payloadHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
-                    continue
-                }
+                    guard let msg else {
+                        health.droppedSamples += 1
+                        health.lastErrorIt = "Nessuna risposta ricevuta"
+                        channelHealth[param.id] = health
+                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: Date().timeIntervalSince(sessionStart), value: nil, rawHex: "", latencyMs: latencyMs, freshness: .missing(reasonIt: "Nessuna risposta")))
+                        continue
+                    }
 
-                if let errReason = msg.errorReasonIt, msg.payload.isEmpty {
-                    health.droppedSamples += 1
-                    health.lastErrorIt = errReason
-                    channelHealth[param.id] = health
-                    samples.append(SamplePoint(parameterId: param.id, elapsedSec: Date().timeIntervalSince(sessionStart), value: nil, rawHex: "", latencyMs: latencyMs, freshness: .missing(reasonIt: errReason)))
-                    continue
-                }
+                    if msg.isTruncated {
+                        health.droppedSamples += 1
+                        health.lastErrorIt = msg.errorReasonIt ?? "Risposta troncata"
+                        channelHealth[param.id] = health
+                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: Date().timeIntervalSince(sessionStart), value: nil, rawHex: msg.payloadHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
+                        continue
+                    }
 
-                switch ParameterDecoder.decode(payload: msg.payload, definition: param) {
-                case .valid(let val, _, let rawHex):
-                    health.validResponses += 1
-                    health.lastSampleDate = Date()
-                    health.lastErrorIt = nil
-                    health.recentLatenciesMs.append(latencyMs)
-                    if health.recentLatenciesMs.count > 40 { health.recentLatenciesMs.removeFirst() }
-                    channelHealth[param.id] = health
-                    samples.append(SamplePoint(parameterId: param.id, timestamp: health.lastSampleDate!, elapsedSec: health.lastSampleDate!.timeIntervalSince(sessionStart), value: val, rawHex: rawHex, latencyMs: latencyMs, freshness: .fresh))
+                    if let errReason = msg.errorReasonIt, msg.payload.isEmpty {
+                        health.droppedSamples += 1
+                        health.lastErrorIt = errReason
+                        channelHealth[param.id] = health
+                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: Date().timeIntervalSince(sessionStart), value: nil, rawHex: "", latencyMs: latencyMs, freshness: .missing(reasonIt: errReason)))
+                        continue
+                    }
 
-                case .truncated(let exp, let act, let rawHex):
-                    health.droppedSamples += 1
-                    health.lastErrorIt = "Payload troncato (\(act)B/\(exp)B)"
-                    channelHealth[param.id] = health
-                    samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: rawHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
+                    switch ParameterDecoder.decode(payload: msg.payload, definition: param) {
+                    case .valid(let val, _, let rawHex):
+                        let sampleDate = Date()
+                        health.validResponses += 1
+                        health.lastSampleDate = sampleDate
+                        health.lastErrorIt = nil
+                        health.recentLatenciesMs.append(latencyMs)
+                        if health.recentLatenciesMs.count > 40 { health.recentLatenciesMs.removeFirst() }
+                        channelHealth[param.id] = health
+                        latestValuesCache[param.id] = val
+                        samples.append(SamplePoint(parameterId: param.id, timestamp: sampleDate, elapsedSec: sampleDate.timeIntervalSince(sessionStart), value: val, rawHex: rawHex, latencyMs: latencyMs, freshness: .fresh))
 
-                case .negativeResponse(_, let nrcHex, let desc):
-                    health.droppedSamples += 1
-                    health.lastErrorIt = "\(desc) [\(nrcHex)]"
-                    channelHealth[param.id] = health
-                    samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: msg.payloadHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
+                    case .truncated(let exp, let act, let rawHex):
+                        health.droppedSamples += 1
+                        health.lastErrorIt = "Payload troncato (\(act)B/\(exp)B)"
+                        channelHealth[param.id] = health
+                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: rawHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
 
-                case .sentinelUnavailable(_, let rawHex):
-                    health.droppedSamples += 1
-                    health.lastErrorIt = "Valore sentinella non disponibile"
-                    channelHealth[param.id] = health
-                    samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: rawHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
+                    case .negativeResponse(_, let nrcHex, let desc):
+                        health.droppedSamples += 1
+                        health.lastErrorIt = "\(desc) [\(nrcHex)]"
+                        channelHealth[param.id] = health
+                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: msg.payloadHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
 
-                case .outOfRange(let val, let minV, let maxV, let rawHex):
-                    health.droppedSamples += 1
-                    health.lastErrorIt = String(format: "Fuori intervallo (%.2f oltre %.0f..%.0f)", val, minV, maxV)
-                    channelHealth[param.id] = health
-                    samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: rawHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
+                    case .sentinelUnavailable(_, let rawHex):
+                        health.droppedSamples += 1
+                        health.lastErrorIt = "Valore sentinella non disponibile"
+                        channelHealth[param.id] = health
+                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: rawHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
+
+                    case .outOfRange(let val, let minV, let maxV, let rawHex):
+                        health.droppedSamples += 1
+                        health.lastErrorIt = String(format: "Fuori intervallo (%.2f oltre %.0f..%.0f)", val, minV, maxV)
+                        channelHealth[param.id] = health
+                        samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: rawHex, latencyMs: latencyMs, freshness: .missing(reasonIt: health.lastErrorIt!)))
+                    }
                 }
             } catch {
                 let latMs = Date().timeIntervalSince(t0) * 1000.0
+                for param in group.members {
+                    var health = channelHealth[param.id] ?? ChannelHealth(parameterId: param.id)
+                    if health.sessionStartDate == nil { health.sessionStartDate = sessionStart }
+                    health.totalRequests += 1
+                    health.activeChannelCount = activeCount
+                    health.droppedSamples += 1
+                    health.lastErrorIt = error.localizedDescription
+                    channelHealth[param.id] = health
+                    samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: "", latencyMs: latMs, freshness: .missing(reasonIt: error.localizedDescription)))
+                }
+            }
+        }
+
+        // Calcolo canali derivati a costo zero sul bus CAN
+        for calcParam in calculatedParams {
+            var health = channelHealth[calcParam.id] ?? ChannelHealth(parameterId: calcParam.id)
+            if health.sessionStartDate == nil { health.sessionStartDate = sessionStart }
+            health.totalRequests += 1
+            health.activeChannelCount = activeCount
+            if let computed = AppCalculatedEvaluator.evaluate(definitionId: calcParam.id, valuesByParamId: latestValuesCache) {
+                let now = Date()
+                health.validResponses += 1
+                health.lastSampleDate = now
+                health.lastErrorIt = nil
+                channelHealth[calcParam.id] = health
+                latestValuesCache[calcParam.id] = computed
+                samples.append(SamplePoint(parameterId: calcParam.id, timestamp: now, elapsedSec: now.timeIntervalSince(sessionStart), value: computed, rawHex: "CALC", latencyMs: 0, freshness: .fresh))
+            } else {
                 health.droppedSamples += 1
-                health.lastErrorIt = error.localizedDescription
-                channelHealth[param.id] = health
-                samples.append(SamplePoint(parameterId: param.id, elapsedSec: nowGlobal.timeIntervalSince(sessionStart), value: nil, rawHex: "", latencyMs: latMs, freshness: .missing(reasonIt: error.localizedDescription)))
+                health.lastErrorIt = "In attesa dei canali sorgente"
+                channelHealth[calcParam.id] = health
             }
         }
 

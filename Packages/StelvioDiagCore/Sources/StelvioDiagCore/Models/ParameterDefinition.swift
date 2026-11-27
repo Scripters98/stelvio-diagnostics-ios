@@ -51,6 +51,8 @@ public enum VoltageOrigin: String, Codable, Sendable {
     case obdControlModule0142
     case ecmInternal221955
     case bcmIBS221005
+    case bcmModule221004
+    case sensor5VReference
 
     public var labelIt: String {
         switch self {
@@ -58,8 +60,31 @@ public enum VoltageOrigin: String, Codable, Sendable {
         case .obdControlModule0142: return "Modulo controllo OBD ($01 42)"
         case .ecmInternal221955: return "Centralina Motore ECM ($22 1955)"
         case .bcmIBS221005: return "Sensore batteria IBS su BCM ($22 1005)"
+        case .bcmModule221004: return "Alimentazione Body Computer BCM ($22 1004)"
+        case .sensor5VReference: return "Tensione segnale sensore 0–5V su ECM"
         }
     }
+}
+
+/// Livello di priorità per ottimizzare il campionamento su BLE/ELM327 in stile AlfaOBD.
+public enum PollingPriorityTier: String, Codable, Sendable {
+    case fast
+    case medium
+    case slow
+
+    public var labelIt: String {
+        switch self {
+        case .fast: return "Alta (ogni ciclo)"
+        case .medium: return "Media (ogni 3 cicli)"
+        case .slow: return "Bassa (ogni 10 cicli)"
+        }
+    }
+}
+
+/// Strategia di polling selezionabile in tempo reale dall'utente.
+public enum PollingScheduleMode: String, Codable, Sendable, CaseIterable {
+    case priorityOptimized = "Turbo Priorità (AlfaOBD)"
+    case uniformEveryCycle = "Uniforme (Tutti i canali)"
 }
 
 public struct SourceReference: Codable, Sendable, Equatable {
@@ -117,6 +142,53 @@ public struct ParameterDefinition: Codable, Sendable, Equatable, Identifiable {
 
     public var requestHexCommand: String {
         "\(serviceHex)\(didOrPidHex)".uppercased()
+    }
+
+    /// Vero se la risposta UDS/OBD rientra in un singolo frame CAN (≤ 7 byte totali incluso SID/DID) con indirizzo fisico unico.
+    public var isSingleFrameISOTP: Bool {
+        let upperSvc = serviceHex.uppercased()
+        guard upperSvc == "22" || upperSvc == "01" else { return false }
+        guard !canResponseHeader.contains("*") else { return false }
+        let headerBytes = upperSvc == "22" ? 3 : 2
+        let payloadLen = max(expectedByteCount, byteOffset + lengthBytes)
+        return (headerBytes + payloadLen) <= 7
+    }
+
+    /// Comando ottimizzato con suffisso ` 1` (frame-count hint ELM327) su Single-Frame per ridurre i tempi di attesa `ATST`.
+    public var optimizedELMCommand: String {
+        isSingleFrameISOTP ? "\(requestHexCommand) 1" : requestHexCommand
+    }
+
+    /// Priorità di campionamento dedotta in base alla dinamica del segnale.
+    public var inferredPriorityTier: PollingPriorityTier {
+        if serviceHex.uppercased() == "CALC" {
+            return .fast
+        }
+        let fastIds: Set<String> = [
+            "ecm_rpm", "obd_rpm_010c", "ecm_speed", "obd_speed_010d",
+            "ecm_boost_target", "ecm_boost_measured", "ecm_vgt_target", "ecm_vgt_measured",
+            "ecm_rail_target", "ecm_rail_measured", "ecm_maf_measured", "ecm_maf_target",
+            "ecm_fuel_total", "ecm_fuel_req_total", "ecm_egr_target", "ecm_egr_measured",
+            "ecm_dpf_diff_pressure", "ecm_throttle_1", "ecm_throttle_2",
+            "tcm_torque_nm", "tcm_dna_mode", "ecm_gear"
+        ]
+        if fastIds.contains(id) {
+            return .fast
+        }
+        let slowCategories: Set<String> = [
+            "Identità & Contatori", "Variabili Candidate", "SCR / AdBlue (Solo E6d)", "Alimentazione"
+        ]
+        let slowIds: Set<String> = [
+            "ecm_dpf_km_since_regen", "ecm_dpf_total_regens", "ecm_dpf_interrupted_regens",
+            "ecm_dpf_flow_res_regens", "ecm_dpf_mean_distance", "ecm_dpf_mean_duration",
+            "ecm_dpf_km_replacement", "ecm_dpf_mean_regen_temp", "ecm_dpf_soot_grams",
+            "ecm_dpf_clogging_pct", "ecm_oil_degradation", "ecm_oil_changes_count",
+            "ecm_oil_last_change_km", "ecm_oil_next_change_km", "ecm_fuel_water_sensor"
+        ]
+        if slowIds.contains(id) || slowCategories.contains(categoryIt) || ecu == "RFHUB" || ecu == "BCM" {
+            return .slow
+        }
+        return .medium
     }
 
     public init(
@@ -263,6 +335,30 @@ public enum ParameterDecoder {
         }
 
         return .valid(value: value, rawInt: rawInt, rawHex: hexString)
+    }
+}
+
+public enum AppCalculatedEvaluator {
+    /// Calcola i segnali derivati (`serviceHex == "CALC"`) dai campioni già acquisiti nel ciclo, a zero traffico CAN aggiuntivo.
+    public static func evaluate(definitionId: String, valuesByParamId: [String: Double]) -> Double? {
+        switch definitionId {
+        case "calc_power_cv":
+            guard let torqueNm = valuesByParamId["tcm_torque_nm"],
+                  let rpm = valuesByParamId["ecm_rpm"] ?? valuesByParamId["obd_rpm_010c"] else {
+                return nil
+            }
+            return max(0.0, (torqueNm * rpm) / 9549.0 * 1.35962)
+
+        case "calc_boost_rel_bar":
+            guard let boostAbs = valuesByParamId["ecm_boost_measured"] else {
+                return nil
+            }
+            let baro = valuesByParamId["ecm_baro_pressure"] ?? 1000.0
+            return (boostAbs - baro) / 1000.0
+
+        default:
+            return nil
+        }
     }
 }
 

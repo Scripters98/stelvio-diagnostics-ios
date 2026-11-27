@@ -9,6 +9,7 @@ struct SymptomAssistantView: View {
         ("p0299_underboost", "P0299: Sovralimentazione insufficiente"),
         ("oil_pressure", "Pressione olio / Pompa portata variabile"),
         ("u05aa_coolant_pump", "U05AA: Pompa ausiliaria circuito BT"),
+        ("thermostat_cooling", "Termostato & Riscaldamento (P0128 / DPF)"),
         ("inconclusive_cold_roughness", "Ruvidità a freddo (test caso non conclusivo)")
     ]
 

@@ -2,6 +2,68 @@ import Foundation
 import SwiftUI
 import StelvioDiagCore
 
+enum TelemetryPreset: String, CaseIterable, Identifiable {
+    case defaultStelvio = "Preferiti Stelvio"
+    case dpfRegen = "DPF & Rigenerazione"
+    case turboAir = "Turbo, MAP & Aria"
+    case injection5Stage = "Iniezione 5 Stadi & Rail"
+    case oilThermal = "Olio, Termico & Candelette"
+    case transmissionIbsTpms = "AT8 · IBS · TPMS"
+
+    var id: String { rawValue }
+
+    var parameterIds: Set<String> {
+        switch self {
+        case .defaultStelvio:
+            return [
+                "ecm_rpm", "ecm_coolant_temp", "ecm_voltage_internal",
+                "ecm_boost_target", "ecm_boost_measured", "ecm_baro_pressure",
+                "ecm_rail_target", "ecm_rail_measured", "ecm_dpf_diff_pressure",
+                "ecm_dpf_clogging_pct", "ecm_dpf_soot_grams",
+                "ecm_egr_target", "ecm_egr_measured", "calc_boost_rel_bar"
+            ]
+        case .dpfRegen:
+            return [
+                "ecm_rpm", "ecm_coolant_temp", "ecm_dpf_diff_pressure",
+                "ecm_dpf_clogging_pct", "ecm_dpf_soot_grams", "ecm_dpf_regen_progress",
+                "ecm_dpf_temp_up", "ecm_dpf_temp_down", "ecm_egt_turbo_in",
+                "ecm_dpf_km_since_regen", "ecm_dpf_km_replacement", "ecm_dpf_flow_res_regens",
+                "ecm_fuel_after", "ecm_inj_adv_after", "ecm_dpf_mean_regen_temp"
+            ]
+        case .turboAir:
+            return [
+                "ecm_rpm", "ecm_boost_target", "ecm_boost_measured", "ecm_baro_pressure",
+                "calc_boost_rel_bar", "ecm_vgt_target", "ecm_vgt_measured",
+                "ecm_maf_target", "ecm_maf_measured", "ecm_intake_air_temp",
+                "ecm_maf_air_temp", "ecm_throttle_1", "ecm_egr_target", "ecm_egr_measured",
+                "ecm_map_voltage"
+            ]
+        case .injection5Stage:
+            return [
+                "ecm_rpm", "ecm_rail_target", "ecm_rail_measured",
+                "ecm_inj_corr_1", "ecm_inj_corr_2", "ecm_inj_corr_3", "ecm_inj_corr_4",
+                "ecm_fuel_total", "ecm_fuel_req_total", "ecm_fuel_pilot", "ecm_fuel_pre",
+                "ecm_fuel_main", "ecm_fuel_post", "ecm_fuel_after",
+                "ecm_inj_adv_main", "ecm_inj_time_main"
+            ]
+        case .oilThermal:
+            return [
+                "ecm_rpm", "ecm_coolant_temp", "ecm_fuel_temp",
+                "ecm_oil_degradation", "ecm_oil_pressure_switch", "ecm_oil_pump_stage",
+                "ecm_oil_level_mm", "ecm_oil_changes_count", "ecm_oil_last_change_km",
+                "ecm_oil_next_change_km", "ecm_glow_plug_cmd", "ecm_fuel_water_sensor"
+            ]
+        case .transmissionIbsTpms:
+            return [
+                "ecm_rpm", "ecm_speed", "ecm_gear",
+                "tcm_gearbox_oil_temp", "tcm_torque_nm", "tcm_dna_mode", "calc_power_cv",
+                "bcm_voltage_module", "bcm_voltage_ibs", "bcm_soc_ibs", "bcm_current_ibs", "bcm_temp_ibs",
+                "tpms_press_fl", "tpms_temp_fl", "tpms_press_fr", "tpms_press_rl", "tpms_press_rr"
+            ]
+        }
+    }
+}
+
 @MainActor
 final class AppViewModel: ObservableObject {
     @Published var stack = DiagnosticStackSnapshot()
@@ -27,9 +89,17 @@ final class AppViewModel: ObservableObject {
         "ecm_egr_measured"
     ]
     @Published var showCandidateVariables: Bool = false
+    @Published var selectedTelemetryPreset: TelemetryPreset = .defaultStelvio
+    @Published var pollingScheduleMode: PollingScheduleMode = .priorityOptimized
+    @Published var useFrameCountOptimization: Bool = true
+    @Published var parameterSearchText: String = ""
 
     @Published var supportedStandardPIDs: Set<String> = []
     @Published var dtcs: [DTCRecord] = []
+    @Published var imaRecords: [InjectorIMARecord] = []
+    @Published var flightRecorder: ECUFlightRecorderSnapshot?
+    @Published var imaDraftInput: String = ""
+    @Published var imaValidationOutcomeIt: String?
     @Published var latestSamples: [String: SamplePoint] = [:]
     @Published var sampleHistory: [SamplePoint] = []
     @Published var channelHealth: [String: ChannelHealth] = [:]
@@ -85,12 +155,19 @@ final class AppViewModel: ObservableObject {
 
     private var pollingTask: Task<Void, Never>?
     private var sessionStartDate: Date = Date()
+    private var pollCycleIndex: Int = 0
     private var streamTasks: [Task<Void, Never>] = []
+    private let activeDiagService = ActiveDiagnosticsService()
 
     init() {
         loadCatalogAndSessions()
         observeBLEStreams(from: bleTransport)
         evaluateGovernance()
+    }
+
+    func applyPreset(_ preset: TelemetryPreset) {
+        selectedTelemetryPreset = preset
+        selectedParameterIds = preset.parameterIds
     }
 
     private func loadCatalogAndSessions() {
@@ -177,6 +254,7 @@ final class AppViewModel: ObservableObject {
                 if let dtcCat = catalog?.dtcs {
                     self.dtcs = (try? await drv.readDTCs(catalog: dtcCat)) ?? []
                 }
+                await refreshDeepECUData(driver: drv)
                 evaluateGovernance()
                 runSymptomAnalysis()
             } catch {
@@ -221,11 +299,71 @@ final class AppViewModel: ObservableObject {
                 self.sessionStartDate = Date()
 
                 await stepReplayAllFrames(replay: replay, driver: drv, template: template)
+                await refreshDeepECUData(driver: drv)
                 evaluateGovernance()
                 runSymptomAnalysis()
             } catch {
                 stack.elmInterpreter = .error(error.localizedDescription)
             }
+        }
+    }
+
+    private func refreshDeepECUData(driver drv: ELM327SessionDriver) async {
+        var corrMap: [Int: Double] = [:]
+        if let v1 = latestSamples["ecm_inj_corr_1"]?.value { corrMap[1] = v1 }
+        if let v2 = latestSamples["ecm_inj_corr_2"]?.value { corrMap[2] = v2 }
+        if let v3 = latestSamples["ecm_inj_corr_3"]?.value { corrMap[3] = v3 }
+        if let v4 = latestSamples["ecm_inj_corr_4"]?.value { corrMap[4] = v4 }
+        self.imaRecords = await ECUDeepInspectionService.readInjectorIMACodes(driver: drv, latestCorrections: corrMap)
+        self.flightRecorder = await ECUDeepInspectionService.readFlightRecorder(driver: drv)
+    }
+
+    func scanAllECUDTCs() {
+        guard let drv = driver, let modules = catalog?.modules, let dtcCat = catalog?.dtcs else { return }
+        Task {
+            self.dtcs = await drv.scanAllModulesDTCs(modules: modules, catalog: dtcCat)
+        }
+    }
+
+    func clearAllDTCs() {
+        guard let drv = driver, let modules = catalog?.modules else { return }
+        Task {
+            let rpm = latestSamples["ecm_rpm"]?.value
+            let res = await drv.clearDTCs(targetModules: modules, sgwState: sgwState, rpm: rpm, operatorConfirmed: operatorConfirmedProtectedWrite)
+            switch res {
+            case .blocked(let reasons):
+                lastProtectedOperationOutcomeIt = "CANCELLAZIONE DTC BLOCCATA: " + reasons.joined(separator: " | ")
+            case .completedVerified(_, let check):
+                lastProtectedOperationOutcomeIt = check
+                if let dtcCat = catalog?.dtcs {
+                    self.dtcs = (try? await drv.readDTCs(catalog: dtcCat)) ?? []
+                }
+            case .interruptedUncertainOutcome(_, let fail, let recovery):
+                lastProtectedOperationOutcomeIt = "ERRORE CANCELLAZIONE DTC: \(fail). \(recovery)"
+            }
+        }
+    }
+
+    func validateDraftIMACode() {
+        let res = BoschIMAValidator.validate(imaDraftInput)
+        imaValidationOutcomeIt = res.noteIt
+    }
+
+    func triggerActuatorTest(_ test: ActuatorTestDefinition) {
+        Task {
+            let v = latestSamples["ecm_voltage_internal"]?.value
+            let rpm = latestSamples["ecm_rpm"]?.value
+            let blockers = await activeDiagService.checkEligibility(
+                test: test,
+                rpm: rpm,
+                voltageV: v,
+                sgwState: sgwState,
+                operatorConfirmed: operatorConfirmedProtectedWrite,
+                isConnected: stack.bleConnection.isConnected
+            )
+            lastProtectedOperationOutcomeIt = blockers.isEmpty
+                ? "Pronto per esecuzione test attuatore \(test.titleIt)."
+                : "TEST ATTUATORE BLOCCATO: " + blockers.joined(separator: " | ")
         }
     }
 
@@ -268,10 +406,19 @@ final class AppViewModel: ObservableObject {
         guard let driver, let catalog else { return }
         isPolling = true
         sessionStartDate = Date()
+        pollCycleIndex = 0
         let selected = catalog.parameters.filter { selectedParameterIds.contains($0.id) }
         pollingTask = Task {
             while !Task.isCancelled && isPolling {
-                let batch = await driver.pollParameters(selected, sessionStart: sessionStartDate, totalChannelCount: selected.count)
+                let batch = await driver.pollParameters(
+                    selected,
+                    sessionStart: sessionStartDate,
+                    totalChannelCount: selected.count,
+                    cycleIndex: pollCycleIndex,
+                    scheduleMode: pollingScheduleMode,
+                    useFrameCountOptimization: useFrameCountOptimization
+                )
+                pollCycleIndex += 1
                 for s in batch {
                     latestSamples[s.parameterId] = s
                     if isRecording {
@@ -281,7 +428,7 @@ final class AppViewModel: ObservableObject {
                 channelHealth = await driver.channelHealth
                 clockTick = Date()
                 runSymptomAnalysis()
-                try? await Task.sleep(nanoseconds: 250_000_000)
+                try? await Task.sleep(nanoseconds: 120_000_000)
             }
         }
     }

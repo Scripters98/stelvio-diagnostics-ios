@@ -154,7 +154,34 @@ struct GovernanceView: View {
                     }
                 }
 
-                Section("3. Adattamenti Protetti (EDC17C69)") {
+                Section("3. Diagnosi Attiva (Test Attuatori Livello AlfaOBD)") {
+                    ForEach(ActiveDiagnosticsService.catalog) { test in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(test.titleIt).font(.subheadline.bold())
+                                Spacer()
+                                Text(test.ecu).font(.caption2.bold())
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.blue.opacity(0.15))
+                                    .clipShape(Capsule())
+                            }
+                            Text("\(test.controlTypeIt) · \(test.binaryRoutineOrDIDHex)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text("Riscontro atteso: \(test.expectedPhysicalObservationIt)")
+                                .font(.caption2)
+                            Button("Verifica & Avvia Test Attuatore") {
+                                viewModel.triggerActuatorTest(test)
+                            }
+                            .buttonStyle(.bordered)
+                            .font(.caption)
+                        }
+                        .padding(.vertical, 3)
+                    }
+                }
+
+                Section("4. Adattamenti, Reset Service & Codifiche Protette (\(AdaptationService.catalog.count))") {
                     Toggle("Confermo manualmente esecuzione operazione protetta", isOn: $viewModel.operatorConfirmedProtectedWrite)
 
                     if let outcome = viewModel.lastProtectedOperationOutcomeIt {

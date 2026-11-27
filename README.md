@@ -15,7 +15,7 @@ Applicazione iOS nativa in lingua italiana sviluppata in Swift 6 / SwiftUI / Cor
 
 ## 2. Architettura del Repository
 
-- `Packages/StelvioDiagCore/`: Package Swift 6 multipiattaforma (`iOS 17+`, `macOS 14+`) con logica diagnostica, riassemblatore ISO-TP (`ISO 15765-4`), driver `CoreBluetooth`, trasporto deterministico `ReplayTransport` con fault-injection, motore sintomi `SymptomDiagnosticEngine`, governance separata (`SGWManager`, `AutoAuthSDKClient`, `AdaptationService`, `ProxiAlignmentService`), ispettore file ECU locali (`ECUFileInspector`) ed esportatore CSV/Markdown con oscuramento VIN.
+- `Packages/StelvioDiagCore/`: Package Swift 6 multipiattaforma (`iOS 17+`, `macOS 14+`) con catalogo verificato su binario **EDC17C69 `10SW043727`** (103 parametri multi-centralina ECM/TCM/BCM/RFHUB, 32 DTC), ottimizzazione throughput BLE (`ATAT1`, frame-count `' 1'`, deduplicazione CAN, scheduler 3 livelli), ispezione profonda codici IMA & Scatola Nera (`ECUDeepInspectionService`), catalogo Diagnosi Attiva (10 attuatori) & Adattamenti/Reset (11 procedure), motore sintomi (`SymptomDiagnosticEngine`), governance separata (`SGWManager`, `AutoAuthSDKClient`, `ActiveDiagnosticsService`, `AdaptationService`, `ProxiAlignmentService`) ed esportatore CSV/Markdown con oscuramento VIN.
 - `App/`: App iOS SwiftUI (`SwiftUI` + `Charts`, interfaccia in italiano a 6 schede) + `App/Info.plist`.
 - `AppTests/`: Test unitari iOS su `AppViewModel`.
 - `project.yml`: Configurazione **XcodeGen** per generare `StelvioDiag.xcodeproj` in CI.

@@ -74,7 +74,7 @@
             "ecm_coolant_temp": "62 10 03 18 38",
             "ecm_voltage_internal": "62 19 55 62 70",
             "obd_voltage_0142": "41 42 31 38",
-            "bcm_voltage_ibs": "62 10 05 00 5A 00 00 00 00 50 00 27 B0 00 00",
+            "bcm_voltage_ibs": "62 10 05 00 5A 00 00 00 00 50 00 00 27 B0 80 00",
             "ecm_dpf_diff_pressure": "62 18 E2 00 0D",
             "ecm_dpf_clogging_pct": "62 18 E4 19 99",
             "ecm_dpf_soot_grams": "62 18 AA 00 64 00 00 00 00 00 00 00 00 00 00",
@@ -86,7 +86,21 @@
             "ecm_dpf_flow_res_regens": "62 38 35 04",
             "ecm_boost_target": "62 19 59 83 E8",
             "ecm_boost_measured": "62 19 5A 83 E8",
-            "ecm_baro_pressure": "62 19 56 83 E8"
+            "ecm_baro_pressure": "62 19 56 83 E8",
+            "ecm_dpf_mean_regen_temp": "62 38 08 5F F0",
+            "ecm_oil_degradation": "62 38 13 C0 00",
+            "ecm_oil_changes_count": "62 38 0C 07",
+            "ecm_oil_last_change_km": "62 38 0E 11 5B F0",
+            "ecm_oil_next_change_km": "62 38 10 05 DC",
+            "tcm_gearbox_oil_temp": "62 04 FE 6B",
+            "tcm_torque_nm": "62 10 18 01 F4",
+            "tcm_dna_mode": "62 05 18 02",
+            "bcm_voltage_module": "62 10 04 7E",
+            "bcm_soc_ibs": "62 10 05 00 5A 00 00 00 00 50 00 00 27 B0 80 00",
+            "tpms_press_fl": "62 40 B1 09 60 00 00 4E",
+            "tpms_press_fr": "62 40 B2 09 60 00 00 4E",
+            "tpms_press_rl": "62 40 B3 0A 28 00 00 4D",
+            "tpms_press_rr": "62 40 B4 0A 28 00 00 4D"
           }
         },
         {
@@ -105,7 +119,14 @@
             "ecm_dpf_mean_distance": "62 38 09 00 32",
             "ecm_dpf_flow_res_regens": "62 38 35 05",
             "ecm_egr_target": "62 18 9B 99 99",
-            "ecm_egr_measured": "62 18 9C 99 9A"
+            "ecm_egr_measured": "62 18 9C 99 9A",
+            "ecm_fuel_after": "62 18 CC 0C 80",
+            "ecm_inj_adv_main": "62 18 C6 02 BC",
+            "tcm_gearbox_oil_temp": "62 04 FE 70",
+            "tcm_torque_nm": "62 10 18 02 26",
+            "bcm_voltage_module": "62 10 04 8D",
+            "bcm_soc_ibs": "62 10 05 00 5A 00 00 00 00 52 00 00 2C 10 87 D0",
+            "bcm_voltage_ibs": "62 10 05 00 5A 00 00 00 00 52 00 00 2C 10 87 D0"
           }
         },
         {
@@ -120,7 +141,10 @@
             "ecm_dpf_temp_up": "62 18 DE 4B 00",
             "ecm_boost_target": "62 19 59 85 14",
             "ecm_boost_measured": "62 19 5A 84 F0",
-            "ecm_baro_pressure": "62 19 56 83 E8"
+            "ecm_baro_pressure": "62 19 56 83 E8",
+            "ecm_fuel_after": "62 18 CC 00 00",
+            "tcm_torque_nm": "62 10 18 03 0C",
+            "bcm_voltage_module": "62 10 04 8E"
           }
         }
       ]
@@ -207,7 +231,9 @@
             "ecm_vgt_measured": "62 18 A0 D8 00",
             "ecm_dpf_diff_pressure": "62 18 E2 00 32",
             "ecm_maf_target": "62 19 3D 0D 48",
-            "ecm_maf_measured": "62 19 3C 0E 74"
+            "ecm_maf_measured": "62 19 3C 0E 74",
+            "tcm_torque_nm": "62 10 18 03 66",
+            "tcm_gearbox_oil_temp": "62 04 FE 78"
           }
         }
       ]

@@ -105,7 +105,7 @@ public actor AdaptationService {
         ),
         AdaptationDefinition(
             id: "oil_degradation_reset",
-            titleIt: "Azzeramento degrado olio motore (dopo tagliando)",
+            titleIt: "Azzeramento degrado olio motore (ECM — dopo tagliando)",
             ecu: "ECM",
             oemJustificationIt: "Prescritto al cambio olio/filtro per aggiornare il modello diluizione gasolio e prevenire errori/spie cambio olio.",
             prerequisitesIt: [
@@ -118,7 +118,115 @@ public actor AdaptationService {
             requiresEngineOff: true,
             minVoltageV: 12.2,
             hasVerifiedPublicODXCommand: false,
-            requiredMissingArtifactIt: "Stellantis ODX-D EDC17C69_949 (RoutineIdentifier Oil Service Reset)."
+            requiredMissingArtifactIt: "Stellantis ODX-D EDC17C69_949 (RID 0x2000 Oil Service Reset)."
+        ),
+        AdaptationDefinition(
+            id: "ipc_service_interval_reset",
+            titleIt: "Reset Service / Tagliando Quadro Strumenti (IPC 18DA60F1)",
+            ecu: "IPC",
+            oemJustificationIt: "Spegne l'avviso manutenzione sul display TFT e reimposta il contatore tagliandi lato quadro strumenti in complemento al reset ECM.",
+            prerequisitesIt: [
+                "Azzeramento degrado olio ECM completato se vettura Diesel",
+                "Quadro MAR, veicolo fermo, tensione ≥ 12.2 V",
+                "Sblocco SGW + specifica ODX IPC_949"
+            ],
+            finalVerificationIt: "Verificare nel menu info vettura del TFT assenza di scadenza service immediata.",
+            recoveryProcedureIt: "Rileggere stato service IPC ed eseguire spegnimento quadro 60 s prima di ritentare manualmente.",
+            requiresEngineOff: true,
+            minVoltageV: 12.2,
+            hasVerifiedPublicODXCommand: false,
+            requiredMissingArtifactIt: "Stellantis ODX-D IPC_949 (Service Reset $2E/$31 + SGW)."
+        ),
+        AdaptationDefinition(
+            id: "dpf_forced_static_regen",
+            titleIt: "Rigenerazione forzata DPF di servizio (da fermo)",
+            ecu: "ECM",
+            oemJustificationIt: "Consentita SOLO in aree aperte quando l'accumulo ha bloccato le rigenerazioni su strada (`P2463`) dopo verifica livello olio non diluito.",
+            prerequisitesIt: [
+                "Veicolo fermo all'aperto, cofano chiuso/monitorato, cambio in P/N, freno di stazionamento inserito, nessun pedale premuto",
+                "Livello olio motore verificato sull'astina (NO sovra-livello da gasolio)",
+                "Temperatura refrigerante (221003) ≥ 75 °C e carburante > 1/4 serbatoio",
+                "Sblocco SGW + specifica ODX EDC17C69_949"
+            ],
+            finalVerificationIt: "Monitorare avanzamento 22380B fino a 100%, EGT 2218DE ~600 °C e fine ciclo `2218AA` ~3.5–4.9 g; verificare assenza DTC.",
+            recoveryProcedureIt: "In caso di interruzione lasciare raffreddare il motore al minimo per 3–5 minuti (mai spegnere subito a 600 °C sul turbo), poi rileggere 2218AA/2218E4 e DTC.",
+            requiresEngineOff: false,
+            minVoltageV: 12.5,
+            hasVerifiedPublicODXCommand: false,
+            requiredMissingArtifactIt: "Stellantis ODX-D EDC17C69_949 (RID Service Regeneration $31 + $27)."
+        ),
+        AdaptationDefinition(
+            id: "injector_ima_coding",
+            titleIt: "Codifica codici IMA iniettori Bosch (Cilindri 1–4)",
+            ecu: "ECM",
+            oemJustificationIt: "Obbligatoria dopo sostituzione o scambio fisico di uno o più iniettori Bosch per allineare le tolleranze di portata in ECU (`$2E 3829..382C`).",
+            prerequisitesIt: [
+                "Validazione formale codice IMA a 7 caratteri (esclusi J/O/Q/U) stampato sulla testa iniettore",
+                "Motore spento, quadro MAR, tensione ≥ 12.2 V",
+                "Sblocco SGW + SecurityAccess $27 Livello 0x1B (confermato in tabella $2E 10SW043727)"
+            ],
+            finalVerificationIt: "Rileggere DID 223829..22382C dopo ciclo quadro OFF/ON e verificare regolarità correzioni 223800..223803 al minimo.",
+            recoveryProcedureIt: "Se interrotto, rileggere immediatamente 223829..22382C per accertare quale cilindro contiene il vecchio vs nuovo codice IMA.",
+            requiresEngineOff: true,
+            minVoltageV: 12.2,
+            hasVerifiedPublicODXCommand: false,
+            requiredMissingArtifactIt: "Algoritmo SecurityAccess $27 Livello 0x1B Bosch/Stellantis + SGW."
+        ),
+        AdaptationDefinition(
+            id: "tva_throttle_self_learning",
+            titleIt: "Azzeramento autoadattativi corpo farfallato (TVA)",
+            ecu: "ECM",
+            oemJustificationIt: "Indicato dopo pulizia o sostituzione valvola farfalla aspirazione (`221924`/`221925`) per riallineare gli end-stop meccanici.",
+            prerequisitesIt: ["Motore spento, quadro MAR", "Tensione ≥ 12.2 V", "Sblocco SGW + ODX"],
+            finalVerificationIt: "Spegnere quadro 60 s per self-test meccanico e verificare assenza DTC.",
+            recoveryProcedureIt: "Spegnere quadro 60 s, attendere click battuta meccanica, riaccendere e rileggere DTC.",
+            requiresEngineOff: true,
+            minVoltageV: 12.2,
+            hasVerifiedPublicODXCommand: false,
+            requiredMissingArtifactIt: "Stellantis ODX-D EDC17C69_949 (RID TVA Self-Learning)."
+        ),
+        AdaptationDefinition(
+            id: "rail_mprop_learning",
+            titleIt: "Apprendimento regolatore portata/pressione Rail (MPROP / DRV)",
+            ecu: "ECM",
+            oemJustificationIt: "Prescritto dopo sostituzione valvola dosatrice su pompa alta pressione o sensore rail per eliminare pendolamenti `221946 vs 221947`.",
+            prerequisitesIt: ["Motore spento, quadro MAR", "Tensione ≥ 12.2 V", "Sblocco SGW + ODX"],
+            finalVerificationIt: "Al minimo verificare scarto `|221946 - 221947| < 15 bar` e assenza P0087/P0088.",
+            recoveryProcedureIt: "Attendere 60 s quadro OFF, verificare assenza perdite/aria nel gasolio e rileggere DTC.",
+            requiresEngineOff: true,
+            minVoltageV: 12.2,
+            hasVerifiedPublicODXCommand: false,
+            requiredMissingArtifactIt: "Stellantis ODX-D EDC17C69_949 (RID MPROP/Rail Adaptation)."
+        ),
+        AdaptationDefinition(
+            id: "fuel_system_bleed",
+            titleIt: "Spurgo aria circuito alimentazione gasolio (dopo filtro)",
+            ecu: "ECM",
+            oemJustificationIt: "Attiva ripetutamente la pompa elettrica di bassa pressione serbatoio dopo sostituzione filtro gasolio per evitare avviamenti a secco della CP4.",
+            prerequisitesIt: ["Motore spento, quadro MAR", "Tensione ≥ 12.4 V", "Raccordi filtro serrati"],
+            finalVerificationIt: "Assenza bolle / pressione avviamento immediata > 250 bar al primo giro motore.",
+            recoveryProcedureIt: "Eseguire ciclo quadro OFF/ON 30 s e ricontrollare tenuta raccordi filtro gasolio.",
+            requiresEngineOff: true,
+            minVoltageV: 12.4,
+            hasVerifiedPublicODXCommand: false,
+            requiredMissingArtifactIt: "Stellantis ODX-D EDC17C69_949 (RID Fuel Bleed)."
+        ),
+        AdaptationDefinition(
+            id: "tcm_zf8hp_adaptations_reset",
+            titleIt: "Reset parametri autoadattativi cambio automatico ZF 8HP (TCM 18DA18F1)",
+            ecu: "TCM",
+            oemJustificationIt: "Prescritto SOLO dopo sostituzione olio cambio/coppa ZF 8HP, riparazione meccatronica o sostituzione frizioni interne.",
+            prerequisitesIt: [
+                "Livello olio cambio AT8 verificato a temperatura 30–50 °C (`2204FE`)",
+                "Motore spento, leva in P, tensione ≥ 12.4 V",
+                "Sblocco SGW + ODX TCM_ZF8HP_949"
+            ],
+            finalVerificationIt: "Eseguire ciclo di apprendimento su strada (marce 1→8 con acceleratore costante 25–35% + rilasci graduali in scalata).",
+            recoveryProcedureIt: "Se interrotto, leggere DTC su 18DA18F1 e completare con cautela il ciclo di apprendimento frizioni ZF.",
+            requiresEngineOff: true,
+            minVoltageV: 12.4,
+            hasVerifiedPublicODXCommand: false,
+            requiredMissingArtifactIt: "Stellantis ODX-D TCM ZF8HP_949 ($31 Adaptations Reset)."
         )
     ]
 

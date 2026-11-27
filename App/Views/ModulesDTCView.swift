@@ -49,7 +49,21 @@ struct ModulesDTCView: View {
                     }
                 }
 
-                Section("Codici Guasto (DTC)") {
+                Section("Codici Guasto (DTC) Multi-Centralina & Freeze Frame") {
+                    HStack {
+                        Button("Scansiona Tutte le Centraline (C1-CAN)") {
+                            viewModel.scanAllECUDTCs()
+                        }
+                        .buttonStyle(.bordered)
+                        Spacer()
+                        Button("Cancella DTC ($14)", role: .destructive) {
+                            viewModel.clearAllDTCs()
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(viewModel.dtcs.isEmpty)
+                    }
+                    .font(.caption)
+
                     if viewModel.dtcs.isEmpty {
                         Text("Nessun codice guasto letto o memorizzato.")
                             .foregroundStyle(.secondary)
@@ -71,10 +85,74 @@ struct ModulesDTCView: View {
                                 Text(dtc.titleIt).font(.subheadline.bold())
                                 Text(dtc.flags.summaryIt).font(.caption).foregroundStyle(.orange)
                                 Text(dtc.descriptionIt).font(.caption).foregroundStyle(.secondary)
+                                if !dtc.freezeFrame.isEmpty {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text("Freeze Frame al guasto:").font(.caption2.bold()).foregroundStyle(.blue)
+                                        ForEach(dtc.freezeFrame, id: \.labelIt) { ff in
+                                            Text("  • \(ff.labelIt): \(ff.valueFormatted)")
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .padding(.top, 2)
+                                }
                             }
                             .padding(.vertical, 4)
                         }
                     }
+                }
+
+                Section("Codici IMA Iniettori Bosch ($22 3829..382C)") {
+                    if viewModel.imaRecords.isEmpty {
+                        Text("Connetti la ECU o attiva un Replay per leggere i codici IMA e le correzioni per cilindro.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(viewModel.imaRecords) { rec in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Cilindro \(rec.cylinder) (DID 22\(rec.didHex))").font(.caption.bold())
+                                    Text(rec.validationNoteIt).font(.caption2).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text(rec.imaCodeASCII)
+                                        .font(.subheadline.monospaced().bold())
+                                        .foregroundStyle(rec.isValidBoschFormat ? .green : .red)
+                                    if let corr = rec.liveCorrectionMm3 {
+                                        Text(String(format: "%+.2f mm³/str", corr))
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HStack {
+                        TextField("Verifica codice IMA a 7 caratteri (es. 8IHR5AG)", text: $viewModel.imaDraftInput)
+                            .font(.caption.monospaced())
+                            .textInputAutocapitalization(.characters)
+                        Button("Valida") {
+                            viewModel.validateDraftIMACode()
+                        }
+                        .font(.caption)
+                    }
+                    if let imaNote = viewModel.imaValidationOutcomeIt {
+                        Text(imaNote).font(.caption2).foregroundStyle(.blue)
+                    }
+                }
+
+                if let fr = viewModel.flightRecorder {
+                    Section("Scatola Nera EDC17C69 (Storico & Contatori)") {
+                        LabeledContent("Odometro ECU (222001)", value: fr.ecuOdometerKm.map { String(format: "%.1f km", $0) } ?? "N/D")
+                        LabeledContent("Ultima Programmazione (222002)", value: fr.lastProgrammingOdometerKm.map { String(format: "%.1f km", $0) } ?? "N/D")
+                        LabeledContent("Contatore Flash (222003)", value: fr.programmingCounter.map(String.init) ?? "N/D")
+                        LabeledContent("Eventi Fuorigiri (222004 / 2006)", value: "\(fr.overRevCounter.map(String.init) ?? "-") · \(fr.overRevTimeSec.map { String(format: "%.2fs", $0) } ?? "-")")
+                        LabeledContent("Regime Max Storico (222005)", value: fr.maxRecordedRPM.map { "\($0) rpm" } ?? "N/D")
+                        LabeledContent("Tagliandi Olio (22380C / 380E)", value: "\(fr.oilChangesCount.map(String.init) ?? "-") · \(fr.lastOilChangeKm.map { String(format: "%.1f km", $0) } ?? "-")")
+                    }
+                    .font(.caption)
                 }
 
                 Section("PID OBD Standard Dichiarati dalla ECU ($01 00/20/40)") {
