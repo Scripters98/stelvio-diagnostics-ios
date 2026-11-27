@@ -348,6 +348,10 @@ final class AppViewModel: ObservableObject {
     }
 
     func clearAllDTCs() {
+        guard stack.isReplayMode, activeTransport is ReplayTransport else {
+            lastProtectedOperationOutcomeIt = "Cancellazione DTC disponibile solo in replay. La cancellazione sul veicolo richiede collaudo."
+            return
+        }
         guard let drv = driver, let modules = catalog?.modules else { return }
         Task {
             let rpm = latestSamples["ecm_rpm"]?.value
@@ -384,7 +388,7 @@ final class AppViewModel: ObservableObject {
                 isConnected: stack.bleConnection.isConnected
             )
             lastProtectedOperationOutcomeIt = blockers.isEmpty
-                ? "Pronto per esecuzione test attuatore \(test.titleIt)."
+                ? "Prerequisiti preliminari soddisfatti per \(test.titleIt). Esecuzione sul veicolo in attesa di collaudo."
                 : "TEST ATTUATORE BLOCCATO: " + blockers.joined(separator: " | ")
         }
     }
@@ -601,7 +605,12 @@ final class AppViewModel: ObservableObject {
             toolManufacturer: autoAuthToolManufacturer,
             toolSerialNumber: trimmedSerial.isEmpty ? nil : trimmedSerial
         )
-        sgwState = sgwManager.evaluate(context: ctx, simulatedServerFailure: simulatedAutoAuthFailure)
+        let assessment = sgwManager.evaluate(context: ctx, simulatedServerFailure: simulatedAutoAuthFailure)
+        if simulatedAutoAuthFailure != nil {
+            autoAuthLiveStatusIt = "Simulazione: \(assessment.labelIt)"
+            return
+        }
+        sgwState = assessment
         let partnerCfg = AutoAuthPartnerConfiguration(
             partnerBaseURL: URL(string: autoAuthPartnerBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)),
             clientId: autoAuthClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : autoAuthClientId,
@@ -615,7 +624,7 @@ final class AppViewModel: ObservableObject {
             regions: cachedAutoAuthRegions
         )
         if let modules = catalog?.modules {
-            let v = latestSamples["ecm_voltage_internal"]?.value ?? gattReport.flatMap { _ in stack.elmInterpreter.isUsable ? 12.6 : nil }
+            let v = latestSamples["ecm_voltage_internal"]?.value
             let rpm = latestSamples["ecm_rpm"]?.value
             proxiPreflight = proxiService.preflightCheck(
                 modules: modules,
@@ -722,11 +731,9 @@ final class AppViewModel: ObservableObject {
                 config: cfg,
                 operatorUsername: "tech_demo",
                 operatorPasswordSecret: "demo_secret_never_logged",
-                vin: localVIN
+                vin: template.vehicleProfile.vin
             )
-            self.sgwState = result.state
             self.autoAuthTraces = result.traces
-            self.autoAuthEligibility = sdkClient.evaluateEligibility(context: ctx, config: cfg, regions: self.cachedAutoAuthRegions)
             self.autoAuthLiveStatusIt = "Simulazione Partner SDK (\(scenario)): \(result.state.labelIt)"
             self.isVerifyingAutoAuth = false
         }
@@ -736,25 +743,17 @@ final class AppViewModel: ObservableObject {
         Task {
             let v = latestSamples["ecm_voltage_internal"]?.value
             let rpm = latestSamples["ecm_rpm"]?.value
-            let outcome = await adaptationService.executeAuthorizedProcedure(
+            let blockers = await adaptationService.checkEligibility(
                 adaptation: adaptation,
-                initialSnapshot: [:],
                 rpm: rpm,
                 voltageV: v,
                 sgwState: sgwState,
                 operatorConfirmed: operatorConfirmedProtectedWrite,
                 isConnected: stack.bleConnection.isConnected
-            ) {
-                return "Verifica OK"
-            }
-            switch outcome {
-            case .blocked(let reasons):
-                lastProtectedOperationOutcomeIt = "BLOCCATO: " + reasons.joined(separator: " | ")
-            case .completedVerified(_, let check):
-                lastProtectedOperationOutcomeIt = "COMPLETATO: \(check)"
-            case .interruptedUncertainOutcome(_, let fail, let recovery):
-                lastProtectedOperationOutcomeIt = "INTERROTTO (ESITO INCERTO): \(fail). Recupero: \(recovery)"
-            }
+            )
+            lastProtectedOperationOutcomeIt = blockers.isEmpty
+                ? "Prerequisiti preliminari soddisfatti. Esecuzione sul veicolo in attesa di collaudo."
+                : "BLOCCATO: " + blockers.joined(separator: " | ")
         }
     }
 

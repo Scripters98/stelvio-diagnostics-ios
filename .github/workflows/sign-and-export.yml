@@ -1,6 +1,9 @@
-name: Sign & Export iOS Build (Manuale)
+name: Sign & Export iOS Build
 
 on:
+  push:
+    tags:
+      - 'ios-ad-hoc-*'
   workflow_dispatch:
     inputs:
       distribution_channel:
@@ -25,8 +28,10 @@ on:
 
 jobs:
   sign-and-export-ipa:
-    name: Firma & Export IPA (${{ inputs.distribution_channel }})
+    name: Firma & Export IPA (${{ inputs.distribution_channel || 'ad-hoc' }})
     runs-on: macos-15
+    permissions:
+      contents: read
     steps:
       - name: Checkout pulito
         uses: actions/checkout@v4
@@ -47,12 +52,8 @@ jobs:
 
       - name: Seleziona Xcode su runner macos-15
         run: |
-          if [ -d "/Applications/Xcode_16.2.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
-          elif [ -d "/Applications/Xcode_16.1.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.1.app/Contents/Developer
-          fi
           xcodebuild -version
+          xcodebuild -showsdks
 
       - name: Installa certificato Apple e Provisioning Profile in portachiavi temporaneo
         env:
@@ -75,14 +76,15 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security list-keychains -d user -s "$KEYCHAIN_PATH"
 
-          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          PROFILE_DIR="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$PROFILE_DIR"
           PROFILE_UUID=$(security cms -D -i "$PP_PATH" | plutil -extract UUID raw -)
           PROFILE_NAME=$(security cms -D -i "$PP_PATH" | plutil -extract Name raw -)
           TEAM_FROM_PROFILE=$(security cms -D -i "$PP_PATH" | plutil -extract TeamIdentifier.0 raw -)
           APP_ID_FULL=$(security cms -D -i "$PP_PATH" | plutil -extract Entitlements.application-identifier raw -)
           BUNDLE_FROM_PROFILE="${APP_ID_FULL#*.}"
 
-          cp "$PP_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/"$PROFILE_UUID.mobileprovision"
+          cp "$PP_PATH" "$PROFILE_DIR/$PROFILE_UUID.mobileprovision"
           echo "PROFILE_UUID=$PROFILE_UUID" >> $GITHUB_ENV
           echo "PROFILE_NAME=$PROFILE_NAME" >> $GITHUB_ENV
           echo "TEAM_FROM_PROFILE=$TEAM_FROM_PROFILE" >> $GITHUB_ENV
@@ -92,40 +94,54 @@ jobs:
         env:
           SECRET_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           SECRET_BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
+          INPUT_TEAM_ID: ${{ inputs.team_id }}
+          INPUT_BUNDLE_ID: ${{ inputs.bundle_id }}
+          DISTRIBUTION_CHANNEL: ${{ inputs.distribution_channel || 'ad-hoc' }}
         run: |
           brew install xcodegen
           xcodegen generate
 
-          EFFECTIVE_TEAM="${{ inputs.team_id }}"
+          EFFECTIVE_TEAM="$INPUT_TEAM_ID"
           [ -z "$EFFECTIVE_TEAM" ] && EFFECTIVE_TEAM="$SECRET_TEAM_ID"
           [ -z "$EFFECTIVE_TEAM" ] && EFFECTIVE_TEAM="$TEAM_FROM_PROFILE"
 
-          EFFECTIVE_BUNDLE="${{ inputs.bundle_id }}"
+          EFFECTIVE_BUNDLE="$INPUT_BUNDLE_ID"
           [ -z "$EFFECTIVE_BUNDLE" ] && EFFECTIVE_BUNDLE="$SECRET_BUNDLE_ID"
           [ -z "$EFFECTIVE_BUNDLE" ] && EFFECTIVE_BUNDLE="$BUNDLE_FROM_PROFILE"
 
-          echo "EFFECTIVE_TEAM=$EFFECTIVE_TEAM" >> $GITHUB_ENV
-          echo "EFFECTIVE_BUNDLE=$EFFECTIVE_BUNDLE" >> $GITHUB_ENV
+          if [[ "$EFFECTIVE_TEAM" != "$TEAM_FROM_PROFILE" || "$EFFECTIVE_BUNDLE" != "$BUNDLE_FROM_PROFILE" ]]; then
+            echo "::error::Il Team ID e il Bundle ID devono coincidere con il profilo Apple."
+            exit 1
+          fi
+          case "$DISTRIBUTION_CHANNEL" in
+            ad-hoc) METHOD=release-testing; SIGN_IDENTITY="Apple Distribution" ;;
+            app-store) METHOD=app-store-connect; SIGN_IDENTITY="Apple Distribution" ;;
+            development) METHOD=debugging; SIGN_IDENTITY="Apple Development" ;;
+            *) echo "::error::Canale di distribuzione sconosciuto."; exit 1 ;;
+          esac
+          export EFFECTIVE_TEAM EFFECTIVE_BUNDLE METHOD SIGN_IDENTITY
+          {
+            echo "EFFECTIVE_TEAM=$EFFECTIVE_TEAM"
+            echo "EFFECTIVE_BUNDLE=$EFFECTIVE_BUNDLE"
+            echo "SIGN_IDENTITY=$SIGN_IDENTITY"
+          } >> "$GITHUB_ENV"
 
-          cat <<EOF > "$RUNNER_TEMP/ExportOptions.plist"
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>method</key>
-            <string>${{ inputs.distribution_channel }}</string>
-            <key>teamID</key>
-            <string>${EFFECTIVE_TEAM}</string>
-            <key>signingStyle</key>
-            <string>manual</string>
-            <key>provisioningProfiles</key>
-            <dict>
-              <key>${EFFECTIVE_BUNDLE}</key>
-              <string>${PROFILE_NAME}</string>
-            </dict>
-          </dict>
-          </plist>
-          EOF
+          python3 - <<'PY'
+          import os
+          import plistlib
+          from pathlib import Path
+
+          env = os.environ
+          export_options = {
+              "method": env["METHOD"],
+              "teamID": env["EFFECTIVE_TEAM"],
+              "signingStyle": "manual",
+              "signingCertificate": env["SIGN_IDENTITY"],
+              "provisioningProfiles": {env["EFFECTIVE_BUNDLE"]: env["PROFILE_UUID"]},
+          }
+          with (Path(env["RUNNER_TEMP"]) / "ExportOptions.plist").open("wb") as output:
+              plistlib.dump(export_options, output)
+          PY
 
       - name: Archivia ed Esporta IPA firmato
         run: |
@@ -135,10 +151,11 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/StelvioDiag.xcarchive" \
-            PRODUCT_BUNDLE_IDENTIFIER="$EFFECTIVE_BUNDLE" \
-            DEVELOPMENT_TEAM="$EFFECTIVE_TEAM" \
-            CODE_SIGN_STYLE=Manual \
-            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
+            STELVIO_APP_BUNDLE_ID="$EFFECTIVE_BUNDLE" \
+            STELVIO_TEAM_ID="$EFFECTIVE_TEAM" \
+            STELVIO_SIGN_STYLE=Manual \
+            STELVIO_SIGN_IDENTITY="$SIGN_IDENTITY" \
+            STELVIO_PROFILE_NAME="$PROFILE_NAME" \
             archive
 
           xcodebuild -exportArchive \
@@ -146,20 +163,46 @@ jobs:
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath "$RUNNER_TEMP/export"
 
+      - name: Verifica firma dell'app esportata
+        run: |
+          ipa_files=("$RUNNER_TEMP"/export/*.ipa)
+          if [[ "${#ipa_files[@]}" -ne 1 || ! -f "${ipa_files[0]}" ]]; then
+            echo "::error::L'esportazione deve produrre esattamente un file IPA."
+            exit 1
+          fi
+          verification_dir=$(mktemp -d "$RUNNER_TEMP/ipa-verify.XXXXXX")
+          unzip -q "${ipa_files[0]}" -d "$verification_dir"
+          apps=("$verification_dir"/Payload/*.app)
+          if [[ "${#apps[@]}" -ne 1 || ! -d "${apps[0]}" ]]; then
+            echo "::error::L'IPA deve contenere esattamente un'app."
+            exit 1
+          fi
+          codesign --verify --deep --strict "${apps[0]}"
+          signature_team=$(codesign -dv "${apps[0]}" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+          if [[ "$signature_team" != "$EFFECTIVE_TEAM" ]]; then
+            echo "::error::Il team della firma non corrisponde al team previsto."
+            exit 1
+          fi
+
       - name: Carica artefatto IPA firmato
         uses: actions/upload-artifact@v4
         with:
-          name: StelvioDiag-${{ inputs.distribution_channel }}-ipa
+          name: StelvioDiag-${{ inputs.distribution_channel || 'ad-hoc' }}-ipa
           path: ${{ runner.temp }}/export/*.ipa
           retention-days: 14
+          if-no-files-found: error
 
       - name: Upload opzionale su TestFlight (solo canale app-store con API Key configurata)
-        if: inputs.distribution_channel == 'app-store' && secrets.APP_STORE_CONNECT_API_KEY_ID != ''
+        if: inputs.distribution_channel == 'app-store'
         env:
           KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           KEY_B64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
         run: |
+          if [ -z "$KEY_ID" ] || [ -z "$ISSUER_ID" ] || [ -z "$KEY_B64" ]; then
+            echo "API Key App Store Connect non configurate: salto upload automatico TestFlight (scarica l'artefatto IPA)."
+            exit 0
+          fi
           mkdir -p ~/.appstoreconnect/private_keys
           echo -n "$KEY_B64" | base64 --decode -o ~/.appstoreconnect/private_keys/AuthKey_${KEY_ID}.p8
           IPA_FILE=$(ls "$RUNNER_TEMP"/export/*.ipa | head -n 1)
@@ -171,4 +214,6 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
           rm -f "$RUNNER_TEMP/build_certificate.p12" "$RUNNER_TEMP/build_pp.mobileprovision"
           rm -rf ~/.appstoreconnect/private_keys
-          rm -f ~/Library/MobileDevice/Provisioning\ Profiles/"${PROFILE_UUID}.mobileprovision" || true
+          if [ -n "${PROFILE_UUID:-}" ]; then
+            rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          fi

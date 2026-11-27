@@ -14,6 +14,9 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
+    scheme:
+      testTargets:
+        - StelvioDiagTests
     sources:
       - path: App
         excludes:
@@ -23,7 +26,14 @@ targets:
         product: StelvioDiagCore
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: it.alfaromeo.stelviodiag
+        STELVIO_APP_BUNDLE_ID: it.alfaromeo.stelviodiag
+        STELVIO_SIGN_STYLE: Automatic
+        STELVIO_SIGN_IDENTITY: Apple Development
+        PRODUCT_BUNDLE_IDENTIFIER: $(STELVIO_APP_BUNDLE_ID)
+        CODE_SIGN_STYLE: $(STELVIO_SIGN_STYLE)
+        CODE_SIGN_IDENTITY[sdk=iphoneos*]: $(STELVIO_SIGN_IDENTITY)
+        DEVELOPMENT_TEAM: $(STELVIO_TEAM_ID)
+        PROVISIONING_PROFILE_SPECIFIER: $(STELVIO_PROFILE_NAME)
         INFOPLIST_FILE: App/Info.plist
         SWIFT_VERSION: "6.0"
         MARKETING_VERSION: "1.0.0"

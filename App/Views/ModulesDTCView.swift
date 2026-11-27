@@ -56,11 +56,13 @@ struct ModulesDTCView: View {
                         }
                         .buttonStyle(.bordered)
                         Spacer()
-                        Button("Cancella DTC ($14)", role: .destructive) {
-                            viewModel.clearAllDTCs()
+                        if viewModel.stack.isReplayMode {
+                            Button("Simula cancellazione DTC", role: .destructive) {
+                                viewModel.clearAllDTCs()
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(viewModel.dtcs.isEmpty)
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(viewModel.dtcs.isEmpty)
                     }
                     .font(.caption)
 

@@ -9,7 +9,9 @@ Applicazione iOS nativa in lingua italiana sviluppata in Swift 6 / SwiftUI / Cor
 1. Apri l'app su iPhone (o verifica la logica core su CLI/CI).
 2. Nella scheda **Connessione**:
    - **Modalità Reale**: premi *Cerca adattatori BLE*, seleziona il tuo **KONNWEI**, verifica automaticamente il profilo GATT (`FFF0 / FFF1 / FFF2` o fallback `18F0`), l'interprete ELM327 (`ATZ`, `ATSP7`, `ATRV`) e le centraline raggiunte (`ECM 18DA10F1`, `TCM 18DA18F1`, `BCM 18DA40F1`, `IPC`, `AWD`, `RFHUB`).
-   - **Modalità Esempio (Replay Offline)**: scegli una delle **3 sessioni dimostrative** chiaramente contrassegnate dal banner arancione *MODALITÀ ESEMPIO (REPLAY OFFLINE)* per provare immediatamente identificazione ECU, lettura DTC (`P244B`, `P0299`, caso *Non Conclusivo*), grafici sincronizzati, diagnosi guidata ed esportazione di report Markdown + CSV oscurato.
+   - **Modalità Esempio (Replay Offline)**: scegli una delle **4 sessioni dimostrative** contrassegnate dal banner *MODALITÀ ESEMPIO (REPLAY OFFLINE)* per provare identificazione ECU, lettura DTC, grafici, diagnosi guidata ed esportazione Markdown e CSV con identificativi oscurati.
+
+La versione corrente usa la connessione al veicolo per la lettura diagnostica. La cancellazione DTC si può simulare nel replay. Attuatori, adattamenti e PROXI espongono i controlli preliminari. Lo sblocco tramite AutoAuth richiede un’integrazione ufficiale collaudata. La matrice di copertura riporta le prove su cui si basa ciascuna funzione.
 
 ---
 
@@ -46,7 +48,7 @@ Riferimento ufficiale: [Installing an Apple certificate on macOS runners for Xco
 ## 4. Istruzioni di Installazione su iPhone
 
 ### Canale A — Ad Hoc (iPhone registrato con UDID nel `.mobileprovision`)
-1. Esegui il workflow manuale **Sign & Export iOS Build (Manuale)** selezionando `distribution_channel = ad-hoc`.
+1. Esegui **Sign & Export iOS Build** con `distribution_channel = ad-hoc`. Per firmare un commit prima che il workflow arrivi sul branch predefinito, pubblica un tag `ios-ad-hoc-*` sul commit da firmare.
 2. Scarica l'artefatto `StelvioDiag-ad-hoc-ipa.zip` dalla pagina dell'esecuzione GitHub Actions ed estrai il file `.ipa`.
 3. Installa sull'iPhone via cavo USB dal Mac (senza Xcode):
    - Con **Apple Configurator** (da Mac App Store): trascina il file `.ipa` sull'iPhone collegato e autorizzato; oppure
@@ -54,7 +56,7 @@ Riferimento ufficiale: [Installing an Apple certificate on macOS runners for Xco
 
 ### Canale B — TestFlight (`app-store`)
 1. Configura i 3 secret aggiuntivi di App Store Connect (`APP_STORE_CONNECT_API_KEY_*`).
-2. Avvia **Sign & Export iOS Build (Manuale)** con `distribution_channel = app-store`.
+2. Avvia **Sign & Export iOS Build** con `distribution_channel = app-store`.
 3. Il workflow carica automaticamente l'`.ipa` su TestFlight; apri l'app **TestFlight** sull'iPhone e installa la build.
 
 ---

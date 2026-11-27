@@ -75,8 +75,12 @@ public struct ProxiAlignmentService: Sendable {
         if (voltageV ?? 0) < 12.4 {
             blockers.append("Tensione batteria insufficiente o non letta (richiesti ≥ 12.4 V con mantenitore di carica).")
         }
-        if (rpm ?? 1) > 50 {
-            blockers.append("Motore non fermo: PROXI consentito solo a motore spento e quadro MAR.")
+        if let rpm, rpm.isFinite {
+            if rpm > 50 {
+                blockers.append("Motore non fermo: PROXI consentito solo a motore spento e quadro MAR.")
+            }
+        } else {
+            blockers.append("Regime motore non verificato.")
         }
         if !hasVerifiedBCMProxiODX {
             blockers.append("Mancano le specifiche ODX di scrittura configurazione PROXI su Body Computer Marelli 949 (servizi $2E/$31 + Seed-Key BCM).")

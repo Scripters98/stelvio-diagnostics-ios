@@ -154,7 +154,7 @@ struct GovernanceView: View {
                     }
                 }
 
-                Section("3. Diagnosi Attiva (Test Attuatori Livello AlfaOBD)") {
+                Section("3. Prerequisiti dei test attuatori") {
                     ForEach(ActiveDiagnosticsService.catalog) { test in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
@@ -171,7 +171,7 @@ struct GovernanceView: View {
                                 .foregroundStyle(.secondary)
                             Text("Riscontro atteso: \(test.expectedPhysicalObservationIt)")
                                 .font(.caption2)
-                            Button("Verifica & Avvia Test Attuatore") {
+                            Button("Verifica prerequisiti") {
                                 viewModel.triggerActuatorTest(test)
                             }
                             .buttonStyle(.bordered)
@@ -195,7 +195,7 @@ struct GovernanceView: View {
                             Text(adapt.titleIt).font(.subheadline.bold())
                             Text(adapt.oemJustificationIt).font(.caption).foregroundStyle(.secondary)
                             Text("Controllo finale: \(adapt.finalVerificationIt)").font(.caption2)
-                            Button("Verifica ed Esegui (se abilitato)") {
+                            Button("Verifica prerequisiti") {
                                 viewModel.triggerProtectedAdaptation(adapt)
                             }
                             .buttonStyle(.bordered)
