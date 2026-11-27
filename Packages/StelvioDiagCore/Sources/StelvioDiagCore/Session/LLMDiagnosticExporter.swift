@@ -132,6 +132,12 @@ public enum LLMDiagnosticExporter {
             out += "| \(s.nameIt) | \(s.ecu) | `\(s.serviceAndDid)` | \(s.signalKind) | \(fmtOpt(s.koeoValue)) | \(fmtOpt(s.minValue)) | \(fmtOpt(s.avgValue)) | \(fmtOpt(s.p95Value)) | \(fmtOpt(s.maxValue)) | \(fmtOpt(s.lastValue)) | \(s.unit) |\n"
         }
 
+        for summary in summaries where summary.sampleCount == 0 {
+            guard let sample = grouped[summary.id]?.last, case .missing(let reason) = sample.freshness else { continue }
+            let frame = sample.rawHex.isEmpty ? "nessun payload registrato" : sample.rawHex
+            out += "\n- \(summary.nameIt) (\(summary.serviceAndDid)), ultimo tentativo: \(reason) [\(frame)]\n"
+        }
+
         if !session.markers.isEmpty || !session.regenEventsLog.isEmpty {
             out += "\n## 8. Eventi Rigenerazione DPF & Marcatori Operatore\n"
             for ev in session.regenEventsLog {

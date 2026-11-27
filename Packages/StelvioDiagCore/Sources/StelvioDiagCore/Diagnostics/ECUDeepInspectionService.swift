@@ -66,20 +66,35 @@ public enum ECUDeepInspectionService {
         var results: [InjectorIMARecord] = []
         for item in imaDIDs {
             var code = "N/D"
-            if let msgs = try? await driver.sendRawUDS(requestHeader: "18DA10F1", responseHeader: "18DAF110", hexCommand: "22\(item.did)", timeoutSec: 1.5),
-               let msg = msgs.first, msg.payload.count >= 10, msg.payload[0] == 0x62 {
-                let asciiBytes = Array(msg.payload[3..<10]).filter { $0 >= 0x20 && $0 <= 0x7E }
-                let str = String(bytes: asciiBytes, encoding: .ascii)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                if !str.isEmpty { code = str }
+            var note = "Nessuna risposta per il DID richiesto."
+            var valid = false
+            do {
+                let messages = try await driver.sendRawUDS(requestHeader: "18DA10F1", responseHeader: "18DAF110", hexCommand: "22\(item.did)", timeoutSec: 1.5)
+                let prefix = ISOTPReassembler.parseHexBytes("62" + item.did)
+                let matching = messages.filter { $0.canSourceHeader == "18DAF110" && $0.payload.starts(with: prefix) }
+                if let msg = matching.first(where: { !$0.isTruncated && $0.payload.count == 10 }) {
+                    let bytes = msg.payload.dropFirst(3)
+                    if bytes.allSatisfy({ (0x20...0x7E).contains($0) }), let ascii = String(bytes: bytes, encoding: .ascii) {
+                        code = ascii
+                        let check = BoschIMAValidator.validate(code)
+                        valid = check.isValid
+                        note = check.noteIt
+                    } else {
+                        note = "Sette byte ricevuti, codifica da verificare: \(msg.payloadHex)"
+                    }
+                } else if let msg = matching.first ?? messages.first {
+                    note = "\(msg.errorReasonIt ?? "Risposta inattesa o incompleta") [\(msg.payloadHex)]"
+                }
+            } catch {
+                note = error.localizedDescription
             }
-            let check = BoschIMAValidator.validate(code)
             results.append(
                 InjectorIMARecord(
                     cylinder: item.cylinder,
                     didHex: item.did,
                     imaCodeASCII: code,
-                    isValidBoschFormat: check.isValid,
-                    validationNoteIt: check.noteIt,
+                    isValidBoschFormat: valid,
+                    validationNoteIt: note,
                     liveCorrectionMm3: latestCorrections[item.cylinder]
                 )
             )
