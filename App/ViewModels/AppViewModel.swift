@@ -879,10 +879,16 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    func csvText(for session: RecordedSession) -> String {
+        let definitions = catalog?.parameters ?? []
+        let byId = Dictionary(uniqueKeysWithValues: definitions.map { ($0.id, $0) })
+        return ReportExporter.exportCSV(session: session, parametersById: byId, redactPersonalData: redactExports)
+    }
+
     func exportURLs(for session: RecordedSession) -> [URL] {
         guard let params = catalog?.parameters else { return [] }
         let byId = Dictionary(uniqueKeysWithValues: params.map { ($0.id, $0) })
-        let csv = ReportExporter.exportCSV(session: session, parametersById: byId, redactPersonalData: redactExports)
+        let csv = csvText(for: session)
         let md = ReportExporter.exportMarkdownReport(session: session, parametersById: byId, redactPersonalData: redactExports)
         let tmp = FileManager.default.temporaryDirectory
         let csvURL = tmp.appendingPathComponent("stelvio_campioni_\(session.id.prefix(8)).csv")
