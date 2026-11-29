@@ -1,0 +1,61 @@
+{
+  "catalogVersion": "1.0.0",
+  "generatedAt": "2026-11-27T15:00:00Z",
+  "vehicleFamily": "Alfa Romeo Stelvio (949) / Giulia (952)",
+  "variants": [
+    {
+      "id": "stelvio-949-22jtdm-210-e6b-g141",
+      "displayName": "Stelvio 2.2 JTDm 210 CV Q4 Euro 6b (NSC) - Calibrazione 10SW021276",
+      "modelYears": [2017, 2018],
+      "engineCode": "55271040 / 2.2 MultiJet II 210 CV",
+      "emissionStandard": "Euro 6b senza AdBlue (catalizzatore NSC + DPF 3.0 L)",
+      "hasAdBlueSCR": false,
+      "ecuHardware": "Bosch EDC17C69 (Infineon TriCore TC1793)",
+      "boschHwNumber": "0281033903",
+      "fcaHwPartNumber": "50552130",
+      "baseSoftware": "10SW015111",
+      "softwareNumber": "10SW021276",
+      "softwareBuild": "P_1619_EDC17C69_G141_V3",
+      "fcaCalNumber": "52090264",
+      "bootloader": "SB_V23.00.01/1793",
+      "sgwExpectedFromYear": 2018,
+      "notesIt": "Calibrazione 2018 originale pre-campagna 6190/6250. Se la Flash è stata aggiornata in Bootmode a 10SW043727 senza riscrivere i blocchi UDS EEPROM (0x0500/0x0580), i servizi UDS $22 F192/F194/F195 continuano a riportare 10SW021276/52090264 pur eseguendo il codice G142_V1."
+    },
+    {
+      "id": "stelvio-949-22jtdm-210-e6b-g142",
+      "displayName": "Stelvio 2.2 JTDm 210 CV Q4 Euro 6b (NSC) - Calibrazione 10SW043727",
+      "modelYears": [2017, 2018, 2019],
+      "engineCode": "55271040 / 2.2 MultiJet II 210 CV",
+      "emissionStandard": "Euro 6b senza AdBlue (catalizzatore NSC + DPF 3.0 L)",
+      "hasAdBlueSCR": false,
+      "ecuHardware": "Bosch EDC17C69 (Infineon TriCore TC1793)",
+      "boschHwNumber": "0281033903",
+      "fcaHwPartNumber": "50552130",
+      "baseSoftware": "10SW015111",
+      "softwareNumber": "10SW043727",
+      "softwareBuild": "P_1619_EDC17C69_G142_V1",
+      "fcaCalNumber": "52139019",
+      "bootloader": "SB_V23.00.01/1793",
+      "sgwExpectedFromYear": 2018,
+      "notesIt": "Evoluzione ufficiale FCA/Bosch con 488 DID UDS in tabella 0x220780..0x2216C0, logica rigenerazioni interrotte rivista (PFltRgn/CoEOM), taglia post-iniezioni PoI3, sensibilità resistenza flusso DPF PFltLd_facSotMeasMax_C=8.192, soglia pompa olio a freddo OilPPSSwt abbassata e anti-condensa sonde Lambda UEGO."
+    },
+    {
+      "id": "stelvio-949-22jtdm-e6d-scr",
+      "displayName": "Stelvio 2.2 JTDm Euro 6d-TEMP / Euro 6d (con AdBlue SCR)",
+      "modelYears": [2019, 2020, 2021, 2022, 2023],
+      "engineCode": "2.2 MultiJet II 160/190/210 CV AdBlue",
+      "emissionStandard": "Euro 6d con dosatore AdBlue Continental",
+      "hasAdBlueSCR": true,
+      "ecuHardware": "Bosch EDC17C69 / MD1CS003 (MY20+)",
+      "boschHwNumber": "Variante MY19+",
+      "fcaHwPartNumber": "Variante MY19+",
+      "baseSoftware": "Variante SCR",
+      "softwareNumber": "Variante SCR",
+      "softwareBuild": "Variante SCR",
+      "fcaCalNumber": "Variante SCR",
+      "bootloader": "Variante SCR",
+      "sgwExpectedFromYear": 2018,
+      "notesIt": "Include centralina dosaggio Urea/AdBlue Continental su rete C1-CAN (non presente sulle Euro 6b NSC)."
+    }
+  ]
+}

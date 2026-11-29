@@ -1,0 +1,467 @@
+{
+  "catalogVersion": "1.1.0",
+  "targetEcu": "Bosch EDC17C69 - Alfa Romeo Stelvio 2.2 JTDm (949)",
+  "source": "Tabella DFC EDC17C69 10SW021276/10SW043727 + ISO 15031-6 / SAE J2012",
+  "dtcs": [
+    {
+      "code": "P0299",
+      "titleIt": "Pressione sovralimentazione turbo inferiore al valore obiettivo",
+      "ecu": "ECM",
+      "severity": "alta",
+      "descriptionIt": "La centralina ha rilevato uno scostamento negativo prolungato tra pressione turbo richiesta (obiettiva) e pressione misurata dal sensore MAP.",
+      "probableCausesIt": [
+        "Manicotto intercooler fessurato o fascetta/O-ring lento dopo smontaggio",
+        "Geometria variabile VGT indurita o attuatore pneumatico/depressione non a target",
+        "Contropressione allo scarico eccessiva per DPF intasato",
+        "Sensore pressione sovralimentazione MAP imbrattato o starato"
+      ],
+      "requiredChecksIt": [
+        "Confrontare Boost Obiettivo (221959) vs Misurato (22195A) allineati su base assoluta (mbar) a pieno carico e >2000 giri",
+        "Verificare comando vs posizione VGT (22189F vs 2218A0) e portata aria misurata vs richiesta (22193C vs 22193D)",
+        "Prova tenuta fumo/pressione su circuito aria sovralimentazione prima di sostituire la turbina"
+      ]
+    },
+    {
+      "code": "P0520",
+      "titleIt": "Circuito sensore/pressostato pressione olio motore - anomalia o implausibilità",
+      "ecu": "ECM",
+      "severity": "critica",
+      "descriptionIt": "Segnale pressione olio non coerente con regime motore o stato pompa a portata variabile.",
+      "probableCausesIt": [
+        "Aspirazione aria dal gommino O-ring del pescante olio (difetto noto su 2.2 JTDm privo di boccola)",
+        "Sensore/interruttore pressione olio guasto o cablaggio difettoso",
+        "Elettrovalvola regolatrice pompa olio bloccata sullo stadio di bassa pressione"
+      ],
+      "requiredChecksIt": [
+        "Misura fisica indipendente con manometro meccanico avvitato al posto del bulbo olio a freddo e a caldo",
+        "Controllo stato pressione olio (22194D), stadio solenoide (22194F) e tempo marcia bassa pressione (223969)"
+      ]
+    },
+    {
+      "code": "P06DA",
+      "titleIt": "Circuito comando elettrovalvola pompa olio a portata variabile - circuito aperto",
+      "ecu": "ECM",
+      "severity": "alta",
+      "descriptionIt": "La centralina rileva interruzione elettrica o scollegamento dell'attuatore a due stadi della pompa olio motore.",
+      "probableCausesIt": [
+        "Connettore solenoide pompa olio scollegato o danneggiato",
+        "Avvolgimento elettrovalvola interrotto"
+      ],
+      "requiredChecksIt": [
+        "Verifica continuità cablaggio e resistenza solenoide con multimetro",
+        "Controllo pressione meccanica con manometro"
+      ]
+    },
+    {
+      "code": "P14D1",
+      "titleIt": "Sensore pressione differenziale DPF - deriva o plausibilità a quadro acceso",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "Lo scostamento a motore spento o la dinamica del segnale ΔP escono dalla finestra attesa.",
+      "probableCausesIt": [
+        "Tubicino in gomma o metallo del sensore ΔP crepato, ostruito o pizzicato",
+        "Condensa all'interno del sensore pressione differenziale",
+        "Mancato apprendimento offset sensore ΔP dopo smontaggio o sostituzione"
+      ],
+      "requiredChecksIt": [
+        "Leggere ΔP (2218E2) a quadro acceso e motore spento (atteso ~0 ± 2 mbar)",
+        "Verificare assenza di acqua nei tubi e integrità raccordi fino al DPF"
+      ]
+    },
+    {
+      "code": "P2002",
+      "titleIt": "Efficienza filtro antiparticolato (DPF) sotto la soglia minima",
+      "ecu": "ECM",
+      "severity": "alta",
+      "descriptionIt": "La caduta di pressione o il modello di efficienza filtrazione indica filtro danneggiato, forato o privo di contropressione coerente.",
+      "probableCausesIt": [
+        "Monolito ceramico DPF fessurato/fuso o svuotato",
+        "Tubicini ΔP scollegati o sensore differenziale guasto"
+      ],
+      "requiredChecksIt": [
+        "Verificare ΔP (2218E2) al minimo e a 2500 giri da fermo",
+        "Controllo visivo fumosità allo scarico e integrità tubi ΔP"
+      ]
+    },
+    {
+      "code": "P244A",
+      "titleIt": "Pressione differenziale filtro antiparticolato troppo bassa",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "ΔP letto inferiore al limite minimo atteso per portata gas misurata.",
+      "probableCausesIt": [
+        "Tubo sensore ΔP staccato o fessurato",
+        "Sensore pressione differenziale guasto"
+      ],
+      "requiredChecksIt": [
+        "Verifica fisica tubi monte/valle DPF e lettura 2218E2 con accelerazione da fermo"
+      ]
+    },
+    {
+      "code": "P244B",
+      "titleIt": "Pressione differenziale filtro antiparticolato troppo alta",
+      "ecu": "ECM",
+      "severity": "alta",
+      "descriptionIt": "ΔP letto supera la soglia critica nonostante la massa stimata.",
+      "probableCausesIt": [
+        "DPF saturo di fuliggine o di cenere incombustibile (spesso dopo reset 'Sostituzione DPF' eseguito su filtro usato)",
+        "Tubo valle sensore ΔP ostruito o piegato"
+      ],
+      "requiredChecksIt": [
+        "Verificare 223806 (km da sostituzione DPF) vs percorrenza reale, ΔP a KOEO e a caldo, e grammi stimati 2218AA"
+      ]
+    },
+    {
+      "code": "P2463",
+      "titleIt": "Accumulo fuliggine DPF eccessivo",
+      "ecu": "ECM",
+      "severity": "critica",
+      "descriptionIt": "Superata la soglia di carico massimo; rigenerazione automatica su strada potenzialmente bloccata.",
+      "probableCausesIt": [
+        "Numerose rigenerazioni urbane interrotte o inibite (es. termostato bloccato aperto)",
+        "Eccessiva fumosità motore da EGR aperta o manicotto turbo lesionato",
+        "Contropressione falsa da ceneri dopo reset improprio"
+      ],
+      "requiredChecksIt": [
+        "Verificare livello olio motore sull'astina prima di forzare qualsiasi rigenerazione",
+        "Controllare 2218E4, 2218AA, 2218E2, 221003 (temperatura acqua)"
+      ]
+    },
+    {
+      "code": "U05AA",
+      "titleIt": "Dati non validi / anomalia nodo LIN pompa refrigerante ausiliaria (circuito BT turbina/intercooler)",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "La pompa elettrica ausiliaria sul circuito di raffreddamento a bassa temperatura segnala funzionamento a vuoto, bolla d'aria o errore bus LIN.",
+      "probableCausesIt": [
+        "Sacca d'aria nel circuito refrigerante ausiliario dopo svuotamento e riempimento circuito",
+        "Connettore o alimentazione pompa elettrica ausiliaria",
+        "Pompa ausiliaria grippata"
+      ],
+      "requiredChecksIt": [
+        "Eseguire procedura di spurgo aria circuito secondario BT tramite attivazione pompa all'80% (con ricorso a diagnosi abilitata post-SGW)",
+        "Controllare fusibile, alimentazione 12V e segnale LIN con multimetro/oscilloscopio"
+      ]
+    },
+    {
+      "code": "P0401",
+      "titleIt": "Flusso ricircolo gas di scarico (EGR) insufficiente",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "La massa aria misurata dal debimetro resta più alta dell'obiettivo quando la valvola EGR è comandata aperta.",
+      "probableCausesIt": [
+        "Condotti EGR o scambiatore ostruiti da depositi carboniosi",
+        "Valvola EGR bloccata chiusa"
+      ],
+      "requiredChecksIt": [
+        "Confrontare Aria richiesta (22193D) vs misurata (22193C) ed EGR richiesta (22189B) vs misurata (22189C)"
+      ]
+    },
+    {
+      "code": "P0087",
+      "titleIt": "Pressione rail carburante inferiore al valore richiesto",
+      "ecu": "ECM",
+      "severity": "critica",
+      "descriptionIt": "Pressione alta pressione gasolio insufficiente rispetto al target ECU.",
+      "probableCausesIt": [
+        "Filtro gasolio intasato o bassa pressione pompa serbatoio",
+        "Rifiuto eccessivo di uno o più iniettori",
+        "Regolatore portata/pressione rail difettoso"
+      ],
+      "requiredChecksIt": [
+        "Confrontare Rail richiesto (221946) vs misurato (221947) e correzioni iniettori (223800..223803)",
+        "Misura fisica di bassa pressione mandata e test rifiuto iniettori con burette"
+      ]
+    },
+    {
+      "code": "P0128",
+      "titleIt": "Temperatura liquido refrigerante sotto soglia termostato",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "Il motore fatica a raggiungere o mantenere >= 75 °C; puo inibire le rigenerazioni DPF in autostrada/discesa.",
+      "probableCausesIt": [
+        "Valvola termostatica principale bloccata aperta",
+        "Sensore temperatura refrigerante ECT starato"
+      ],
+      "requiredChecksIt": [
+        "Controllare 221003 in marcia costante e verificare temperatura manicotto radiatore inferiore"
+      ]
+    },
+    {
+      "code": "P0234",
+      "titleIt": "Pressione sovralimentazione eccessiva (Overboost)",
+      "ecu": "ECM",
+      "severity": "alta",
+      "descriptionIt": "Pressione rilevata MAP supera persistentemente il valore obiettivo ECU.",
+      "probableCausesIt": [
+        "Palette geometria variabile VGT bloccate/sporche in posizione chiusa",
+        "Elettrovalvola Pierburg o depressione bloccata"
+      ],
+      "requiredChecksIt": [
+        "Confrontare Boost Obiettivo vs Misurato (221959/22195A) e feedback VGT (22189F/2218A0)"
+      ]
+    },
+    {
+      "code": "P0088",
+      "titleIt": "Pressione rail carburante troppo alta",
+      "ecu": "ECM",
+      "severity": "critica",
+      "descriptionIt": "Pressione gasolio oltre il limite massimo comandato.",
+      "probableCausesIt": [
+        "Regolatore pressione DRV o portata MPROP bloccato chiuso",
+        "Ritorno serbatoio ostruito"
+      ],
+      "requiredChecksIt": [
+        "Controllare 221946 vs 221947 e verificare pulizia regolatore CP4"
+      ]
+    },
+    {
+      "code": "P0100",
+      "titleIt": "Circuito sensore massa aria (Debimetro MAF) - guasto elettrico",
+      "ecu": "ECM",
+      "severity": "alta",
+      "descriptionIt": "Segnale MAF assente, cortocircuito o circuito aperto.",
+      "probableCausesIt": [
+        "Connettore debimetro staccato dopo smontaggio airbox",
+        "Debimetro guasto o fusibile alimentazione"
+      ],
+      "requiredChecksIt": [
+        "Verificare massa aria 22193C, temperatura debimetro 22193F e tensione connettore"
+      ]
+    },
+    {
+      "code": "P0101",
+      "titleIt": "Sensore massa aria (Debimetro MAF) - gamma o prestazioni",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "Massa aria misurata incoerente con giri, boost e apertura EGR.",
+      "probableCausesIt": [
+        "Perdita aria dopo turbina/intercooler",
+        "Debimetro sporco di olio o valvola EGR bloccata aperta"
+      ],
+      "requiredChecksIt": [
+        "Confrontare MAF 22193C vs obiettivo 22193D e EGR 22189C"
+      ]
+    },
+    {
+      "code": "P0236",
+      "titleIt": "Sensore pressione sovralimentazione MAP - plausibilita",
+      "ecu": "ECM",
+      "severity": "alta",
+      "descriptionIt": "Scostamento a KOEO o in carico rispetto alla pressione barometrica.",
+      "probableCausesIt": [
+        "Sensore MAP imbrattato da morchia EGR su collettore",
+        "Cablaggio o pin 5V sensore instabile"
+      ],
+      "requiredChecksIt": [
+        "A motore spento confrontare 22195A (MAP) con 221956 (Baro): devono coincidere entro ±15 mbar"
+      ]
+    },
+    {
+      "code": "P0263",
+      "titleIt": "Contributo/bilanciamento cilindro 1 fuori tolleranza",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "Correzione iniettore cilindro 1 prossima ai limiti massimi di compensazione.",
+      "probableCausesIt": [
+        "Iniettore 1 usurato o guasto",
+        "Perdita compressione meccanica cilindro 1"
+      ],
+      "requiredChecksIt": [
+        "Monitorare 223800 al minimo a caldo e prova rifiuto gasolio con burette"
+      ]
+    },
+    {
+      "code": "P0266",
+      "titleIt": "Contributo/bilanciamento cilindro 2 fuori tolleranza",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "Correzione iniettore cilindro 2 prossima ai limiti massimi.",
+      "probableCausesIt": [
+        "Iniettore 2 usurato o perdita tenuta parafiamma rame",
+        "Calo compressione cilindro 2"
+      ],
+      "requiredChecksIt": [
+        "Monitorare 223801 al minimo e codice IMA 22382A"
+      ]
+    },
+    {
+      "code": "P0269",
+      "titleIt": "Contributo/bilanciamento cilindro 3 fuori tolleranza",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "Correzione iniettore cilindro 3 prossima ai limiti massimi.",
+      "probableCausesIt": [
+        "Iniettore 3 usurato o cablaggio spruzzatore",
+        "Calo compressione cilindro 3"
+      ],
+      "requiredChecksIt": [
+        "Monitorare 223802 al minimo e codice IMA 22382B"
+      ]
+    },
+    {
+      "code": "P0272",
+      "titleIt": "Contributo/bilanciamento cilindro 4 fuori tolleranza",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "Correzione iniettore cilindro 4 prossima ai limiti massimi.",
+      "probableCausesIt": [
+        "Iniettore 4 usurato o errata codifica IMA",
+        "Calo compressione cilindro 4"
+      ],
+      "requiredChecksIt": [
+        "Monitorare 223803 al minimo e codice IMA 22382C"
+      ]
+    },
+    {
+      "code": "P0402",
+      "titleIt": "Flusso ricircolo gas di scarico (EGR) eccessivo",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "Valvola EGR trafila gas in aspirazione quando comandata chiusa.",
+      "probableCausesIt": [
+        "Valvola EGR bloccata meccanicamente aperta da incrostazioni",
+        "Scambiatore/attuatore grippato"
+      ],
+      "requiredChecksIt": [
+        "Verificare 22189B vs 22189C sotto carico e MAF misurato inferiore all'obiettivo"
+      ]
+    },
+    {
+      "code": "P0521",
+      "titleIt": "Sensore/circuito pressione olio motore - gamma/prestazioni",
+      "ecu": "ECM",
+      "severity": "critica",
+      "descriptionIt": "Transizione stato pressione olio fuori finestra attesa rispetto a giri e temperatura.",
+      "probableCausesIt": [
+        "Gommino pescante pompa olio danneggiato (cavitazione)",
+        "Olio fortemente diluito da gasolio dopo rigenerazioni interrotte"
+      ],
+      "requiredChecksIt": [
+        "Misura immediata con manometro meccanico ed esame livello/viscosità su astina"
+      ]
+    },
+    {
+      "code": "P0524",
+      "titleIt": "Pressione olio motore troppo bassa",
+      "ecu": "ECM",
+      "severity": "critica",
+      "descriptionIt": "Rilevata pressione olio insufficiente a motore avviato.",
+      "probableCausesIt": [
+        "Aspirazione aria pescante coppa olio / pompa usurata",
+        "Mancata commutazione/grippaggio gruppo lubrificazione"
+      ],
+      "requiredChecksIt": [
+        "NON usare il veicolo: verifica immediata con manometro meccanico"
+      ]
+    },
+    {
+      "code": "P0671",
+      "titleIt": "Circuito candeletta cilindro 1 aperto o guasto",
+      "ecu": "ECM",
+      "severity": "bassa",
+      "descriptionIt": "Anomalia assorbimento o resistenza su candeletta 1.",
+      "probableCausesIt": [
+        "Candeletta 1 interrotta",
+        "Connettore/centralina preriscaldo"
+      ],
+      "requiredChecksIt": [
+        "Misurare resistenza candeletta verso massa (~0.5–1.5 Ω a freddo)"
+      ]
+    },
+    {
+      "code": "P0672",
+      "titleIt": "Circuito candeletta cilindro 2 aperto o guasto",
+      "ecu": "ECM",
+      "severity": "bassa",
+      "descriptionIt": "Anomalia assorbimento o resistenza su candeletta 2.",
+      "probableCausesIt": [
+        "Candeletta 2 interrotta"
+      ],
+      "requiredChecksIt": [
+        "Misurare resistenza candeletta 2"
+      ]
+    },
+    {
+      "code": "P0673",
+      "titleIt": "Circuito candeletta cilindro 3 aperto o guasto",
+      "ecu": "ECM",
+      "severity": "bassa",
+      "descriptionIt": "Anomalia assorbimento o resistenza su candeletta 3.",
+      "probableCausesIt": [
+        "Candeletta 3 interrotta"
+      ],
+      "requiredChecksIt": [
+        "Misurare resistenza candeletta 3"
+      ]
+    },
+    {
+      "code": "P0674",
+      "titleIt": "Circuito candeletta cilindro 4 aperto o guasto",
+      "ecu": "ECM",
+      "severity": "bassa",
+      "descriptionIt": "Anomalia assorbimento o resistenza su candeletta 4.",
+      "probableCausesIt": [
+        "Candeletta 4 interrotta"
+      ],
+      "requiredChecksIt": [
+        "Misurare resistenza candeletta 4"
+      ]
+    },
+    {
+      "code": "P2264",
+      "titleIt": "Sensore presenza acqua nel filtro gasolio",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "Rilevata acqua accumulata sul fondo filtro gasolio (2218FF).",
+      "probableCausesIt": [
+        "Gasolio contaminato / condensa nel filtro"
+      ],
+      "requiredChecksIt": [
+        "Spurgare o sostituire filtro gasolio (eseguire poi spurgo circuito carburante)"
+      ]
+    },
+    {
+      "code": "P2452",
+      "titleIt": "Circuito sensore pressione differenziale DPF - guasto elettrico",
+      "ecu": "ECM",
+      "severity": "alta",
+      "descriptionIt": "Cortocircuito o interruzione elettrica sul sensore ΔP.",
+      "probableCausesIt": [
+        "Connettore sensore ΔP staccato/ossidato dopo lavori zona turbo",
+        "Sensore ΔP bruciato"
+      ],
+      "requiredChecksIt": [
+        "Verificare alimentazione 5V, massa e segnale su cablaggio sensore ΔP"
+      ]
+    },
+    {
+      "code": "P2453",
+      "titleIt": "Sensore pressione differenziale DPF - gamma/plausibilita",
+      "ecu": "ECM",
+      "severity": "media",
+      "descriptionIt": "Segnale ΔP fuori plausibilita statica o dinamica.",
+      "probableCausesIt": [
+        "Condensa congelata nei tubi o tubi invertiti monte/valle",
+        "Deriva zero sensore senza apprendimento"
+      ],
+      "requiredChecksIt": [
+        "Controllare 2218E2 a KOEO (atteso 0 ± 2 mbar)"
+      ]
+    },
+    {
+      "code": "U1700",
+      "titleIt": "Errore comunicazione rete CAN tra ECM e Body Computer (BCM)",
+      "ecu": "BCM",
+      "severity": "media",
+      "descriptionIt": "Frame persi su linea C1-CAN.",
+      "probableCausesIt": [
+        "Tensione batteria bassa in avviamento (< 9.5 V)",
+        "Caduta temporanea relè o massa"
+      ],
+      "requiredChecksIt": [
+        "Verificare 221005 SoC/Tensione IBS su BCM e stato connessioni C1-CAN"
+      ]
+    }
+  ]
+}

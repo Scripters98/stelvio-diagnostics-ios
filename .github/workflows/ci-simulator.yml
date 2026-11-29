@@ -1,0 +1,102 @@
+name: CI Build & Test (iOS Simulator)
+
+on:
+  pull_request:
+    branches: ["main"]
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  security-and-swift-core:
+    name: Verifica sicurezza repo & Swift Core Package
+    runs-on: macos-15
+    steps:
+      - name: Checkout pulito
+        uses: actions/checkout@v4
+
+      - name: Audit assenza file proprietari o credenziali nel repo
+        run: |
+          if find . -maxdepth 5 \( -name "*.bin" -o -name "*.xdf" -o -name "*.a2l" -o -name "*.odx" -o -name "*.pdx" -o -name "*.p12" -o -name "*.mobileprovision" \) | grep -q .; then
+            echo "ERRORE: trovati file binari proprietari o certificati nel repository!"
+            exit 1
+          fi
+          echo "Audit pulizia repository superato."
+
+      - name: Seleziona Xcode su runner macos-15
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Esegui test unitari SwiftPM (StelvioDiagCoreTests)
+        run: swift test --package-path Packages/StelvioDiagCore
+
+      - name: Esegui verifica CLI Replay & Benchmark (stelvio-diag-cli)
+        run: swift run --package-path Packages/StelvioDiagCore stelvio-diag-cli --verify-all --self-test
+
+  ios-simulator-build-and-test:
+    name: Compilazione e Test App iOS su Simulatore
+    needs: security-and-swift-core
+    runs-on: macos-15
+    steps:
+      - name: Checkout pulito
+        uses: actions/checkout@v4
+
+      - name: Seleziona Xcode su runner macos-15
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Installa XcodeGen
+        run: brew install xcodegen
+
+      - name: Genera progetto Xcode da project.yml
+        run: xcodegen generate
+
+      - name: Compila ed esegui StelvioDiagTests su Simulatore iPhone
+        run: |
+          SDK_VERSION="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json
+          import sys
+
+          version = sys.argv[1].replace(".", "-")
+          runtimes = json.load(sys.stdin)["devices"]
+          devices = runtimes.get("com.apple.CoreSimulator.SimRuntime.iOS-" + version, [])
+          phone = next((device for device in devices if device["name"].startswith("iPhone")), None)
+          if phone is None:
+              sys.exit(f"Nessun iPhone disponibile per il runtime iOS {sys.argv[1]}.")
+          print(phone["udid"])
+          ' "$SDK_VERSION")
+          echo "Uso simulatore iPhone UDID: $SIM_ID"
+          xcodebuild \
+            -project StelvioDiag.xcodeproj \
+            -scheme StelvioDiag \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIM_ID" \
+            -parallel-testing-enabled NO \
+            -resultBundlePath "$RUNNER_TEMP/StelvioDiagTests.xcresult" \
+            CODE_SIGNING_ALLOWED=NO \
+            test
+
+      - name: Conserva il risultato del simulatore se i test falliscono
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: StelvioDiag-simulator-tests
+          path: ${{ runner.temp }}/StelvioDiagTests.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Esporta le schermate del test mobile
+        if: success()
+        run: |
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/StelvioDiagTests.xcresult" --output-path "$RUNNER_TEMP/mobile-screens"
+
+      - name: Conserva le schermate del test mobile
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: StelvioDiag-mobile-screens
+          path: ${{ runner.temp }}/mobile-screens
+          retention-days: 7
