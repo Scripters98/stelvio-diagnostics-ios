@@ -12,6 +12,7 @@ public enum SignalKind: String, Codable, Sendable {
     case ecuEstimate
     case appCalculated
     case statusCounter
+    case rawDiagnostic
 
     public var labelIt: String {
         switch self {
@@ -20,6 +21,7 @@ public enum SignalKind: String, Codable, Sendable {
         case .ecuEstimate: return "Stima / modello ECU"
         case .appCalculated: return "Calcolo app"
         case .statusCounter: return "Stato / contatore"
+        case .rawDiagnostic: return "Payload diagnostico grezzo"
         }
     }
 }
@@ -196,6 +198,50 @@ public struct SourceReference: Codable, Sendable, Equatable {
     }
 }
 
+public enum DPFDiagnosticSignals {
+    public static let payload18AA = "ecm_dpf_18aa_payload"
+    public static let udsStatus18E5 = "ecm_dpf_uds_status_18e5"
+    static let legacySootGrams = "ecm_dpf_soot_grams"
+
+    public static func currentParameterID(_ id: String) -> String {
+        switch id {
+        case legacySootGrams: return payload18AA
+        case "cand_ecm_dpf_status_enum": return udsStatus18E5
+        default: return id
+        }
+    }
+
+    static func leadingWord18AA(rawHex: String) -> Int? {
+        guard let bytes = payloadBytes18AA(rawHex: rawHex) else { return nil }
+        return Int(bytes[0]) * 256 + Int(bytes[1])
+    }
+
+    fileprivate static func payloadBytes18AA(rawHex: String) -> [UInt8]? {
+        let bytes = ISOTPReassembler.parseHexBytes(rawHex)
+        guard bytes.count == 15, bytes.prefix(3).elementsEqual([0x62, 0x18, 0xAA]) else { return nil }
+        return Array(bytes.dropFirst(3))
+    }
+}
+
+public struct DPF18AAHistogram: Codable, Sendable, Equatable {
+    public static let softwareNumber = "10SW043727"
+    public let countedMinutes: Int
+    public let classSharesPercent: [UInt8]
+
+    public static func decode(rawHex: String, readECUSoftwareNumber: String?) -> Self? {
+        guard readECUSoftwareNumber?.uppercased().contains(softwareNumber) == true,
+              let payload = DPFDiagnosticSignals.payloadBytes18AA(rawHex: rawHex) else { return nil }
+        let shares = Array(payload.dropFirst(2))
+        guard shares.allSatisfy({ $0 <= 100 }) else { return nil }
+        return Self(countedMinutes: Int(payload[0]) * 256 + Int(payload[1]), classSharesPercent: shares)
+    }
+
+    public var summaryIt: String {
+        let shares = classSharesPercent.map { "\($0)%" }.joined(separator: " / ")
+        return "\(countedMinutes) min conteggiati · Quote classi 1–10 \(shares)"
+    }
+}
+
 public struct ParameterDefinition: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let nameIt: String
@@ -265,7 +311,7 @@ public struct ParameterDefinition: Codable, Sendable, Equatable, Identifiable {
         let slowIds: Set<String> = [
             "ecm_dpf_km_since_regen", "ecm_dpf_total_regens", "ecm_dpf_interrupted_regens",
             "ecm_dpf_flow_res_regens", "ecm_dpf_mean_distance", "ecm_dpf_mean_duration",
-            "ecm_dpf_km_replacement", "ecm_dpf_mean_regen_temp", "ecm_dpf_soot_grams",
+            "ecm_dpf_km_replacement", "ecm_dpf_mean_regen_temp", DPFDiagnosticSignals.payload18AA,
             "ecm_dpf_clogging_pct", "ecm_oil_degradation", "ecm_oil_changes_count",
             "ecm_oil_last_change_km", "ecm_oil_next_change_km", "ecm_fuel_water_sensor"
         ]
@@ -418,9 +464,11 @@ public enum ParameterDecoder {
 
         let dataBytes = Array(payload.dropFirst(headerLength))
         let requiredSliceEnd = definition.byteOffset + definition.lengthBytes
+        let requiredDataLength = definition.signalKind == .rawDiagnostic
+            ? max(definition.expectedByteCount, requiredSliceEnd) : requiredSliceEnd
 
-        guard dataBytes.count >= requiredSliceEnd else {
-            return .truncated(expectedBytes: requiredSliceEnd, actualBytes: dataBytes.count, rawHex: hexString)
+        guard dataBytes.count >= requiredDataLength else {
+            return .truncated(expectedBytes: requiredDataLength, actualBytes: dataBytes.count, rawHex: hexString)
         }
 
         let slice = Array(dataBytes[definition.byteOffset..<requiredSliceEnd])
@@ -465,16 +513,26 @@ public enum ParameterDecoder {
 }
 
 public enum AppCalculatedEvaluator {
+    public static let powerSourceIds = ["tcm_torque_nm"] + DiagnosticComparisonContext.rpmParameterIds
+
+    public static func estimatePower(
+        samplesByParamId: [String: SamplePoint], at date: Date
+    ) -> (value: Double?, context: DiagnosticComparisonContext) {
+        let torque = samplesByParamId["tcm_torque_nm"]
+        let context = DiagnosticComparisonContext(
+            samples: [torque].compactMap { $0 },
+            rpmSamples: DiagnosticComparisonContext.rpmSamples(in: samplesByParamId),
+            evaluatedAt: date
+        )
+        guard let torque, let torqueNm = torque.usableDiagnosticValue,
+              DiagnosticComparisonContext.isRecent(torque, at: date),
+              let rpm = context.engine.rpm else { return (nil, context) }
+        return (max(0.0, (torqueNm * rpm) / 9549.0 * 1.35962), context)
+    }
+
     /// Calcola i segnali derivati (`serviceHex == "CALC"`) dai campioni già acquisiti nel ciclo, a zero traffico CAN aggiuntivo.
     public static func evaluate(definitionId: String, valuesByParamId: [String: Double]) -> Double? {
         switch definitionId {
-        case "calc_power_cv":
-            guard let torqueNm = valuesByParamId["tcm_torque_nm"],
-                  let rpm = valuesByParamId["ecm_rpm"] ?? valuesByParamId["obd_rpm_010c"] else {
-                return nil
-            }
-            return max(0.0, (torqueNm * rpm) / 9549.0 * 1.35962)
-
         case "calc_boost_rel_bar":
             guard let boostAbs = valuesByParamId["ecm_boost_measured"] else {
                 return nil
@@ -495,7 +553,7 @@ public enum AppCalculatedEvaluator {
     }
 }
 
-/// Decodifica testuale dello stato rigenerazione DPF / NSC Euro 6b (`0..7`) condiviso tra broadcast `0x5AE` (bit 4..2) e DID candidato `2218E5`.
+/// Decodifica della modalità DPF / NSC nei bit 4..2 del byte 5 del frame CAN `0x5AE`.
 public enum EDC17DPFStatusDecoder {
     public static func describe(rawMode: Int) -> String {
         switch rawMode {

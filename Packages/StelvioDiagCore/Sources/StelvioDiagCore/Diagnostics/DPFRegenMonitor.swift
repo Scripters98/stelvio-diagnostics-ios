@@ -43,7 +43,6 @@ public struct DPFRegenNotificationEvent: Codable, Sendable, Equatable, Identifia
     public let voicePromptIt: String
     public let progressPct: Double
     public let dpfTempUpC: Double?
-    public let sootGrams: Double?
     public let triggeringSignals: [String: String]
 
     public init(
@@ -56,7 +55,6 @@ public struct DPFRegenNotificationEvent: Codable, Sendable, Equatable, Identifia
         voicePromptIt: String,
         progressPct: Double,
         dpfTempUpC: Double?,
-        sootGrams: Double?,
         triggeringSignals: [String: String] = [:]
     ) {
         self.id = id
@@ -68,7 +66,6 @@ public struct DPFRegenNotificationEvent: Codable, Sendable, Equatable, Identifia
         self.voicePromptIt = voicePromptIt
         self.progressPct = progressPct
         self.dpfTempUpC = dpfTempUpC
-        self.sootGrams = sootGrams
         self.triggeringSignals = triggeringSignals
     }
 
@@ -94,7 +91,6 @@ public struct DPFRegenSnapshot: Codable, Sendable, Equatable {
     public let dpfTempDownC: Double?
     public let afterInjectionMm3: Double?
     public let cloggingPct: Double?
-    public let sootGrams: Double?
     public let diffPressureMbar: Double?
     public let elapsedSec: TimeInterval
     public let triggerReasonIt: String
@@ -112,7 +108,6 @@ public struct DPFRegenSnapshot: Codable, Sendable, Equatable {
         dpfTempDownC: Double? = nil,
         afterInjectionMm3: Double? = nil,
         cloggingPct: Double? = nil,
-        sootGrams: Double? = nil,
         diffPressureMbar: Double? = nil,
         elapsedSec: TimeInterval = 0,
         triggerReasonIt: String = "Monitoraggio DPF in attesa",
@@ -129,11 +124,25 @@ public struct DPFRegenSnapshot: Codable, Sendable, Equatable {
         self.dpfTempDownC = dpfTempDownC
         self.afterInjectionMm3 = afterInjectionMm3
         self.cloggingPct = cloggingPct
-        self.sootGrams = sootGrams
         self.diffPressureMbar = diffPressureMbar
         self.elapsedSec = elapsedSec
         self.triggerReasonIt = triggerReasonIt
         self.triggeringSignals = triggeringSignals
+    }
+}
+
+public struct DPFPostRegenCapture: Codable, Sendable, Equatable {
+    public let completedAt: Date
+    public let rawHex: String
+    public let context: DiagnosticComparisonContext
+    public let completionProof: DiagnosticComparisonContext
+    public let completionBaseline: DiagnosticSampleEvidence
+
+    public var summaryIt: String {
+        "Risposta grezza 2218AA dopo la rigenerazione confermata · " + rawHex
+            + " · Fine ciclo " + completedAt.ISO8601Format()
+            + " · Riscontro fine ciclo " + completionBaseline.summaryIt + " → " + completionProof.summaryIt
+            + " · Lettura 2218AA " + context.summaryIt
     }
 }
 
@@ -150,12 +159,24 @@ public struct DPFRegenMonitor: Sendable {
     private var baselineTotalRegensCounter: Double?
     private var baselineKmSinceRegen: Double?
     private var sawUnconfirmedClueWithoutActiveRegen: Bool = false
+    public private(set) var postRegenCapture: DPFPostRegenCapture?
+    public var isAwaitingPostRegenCapture: Bool { confirmedCompletion != nil }
+    private static let postRegenWindowSeconds: TimeInterval = 10
+    private var confirmedCompletion: (
+        eventTime: Date, sampleTime: Date, proof: DiagnosticComparisonContext, baseline: DiagnosticSampleEvidence
+    )?
+    private var completionBaselineSamples: [String: SamplePoint] = [:]
+    private var lastEvidenceSampleTime: Date?
     private var lastKnownSnapshot: DPFRegenSnapshot = DPFRegenSnapshot()
 
     public init() {}
 
     public mutating func reset() {
         currentPhase = .inactive
+        postRegenCapture = nil
+        confirmedCompletion = nil
+        completionBaselineSamples = [:]
+        lastEvidenceSampleTime = nil
         regenStartDate = nil
         lastUpdateDate = nil
         peakProgressPct = 0
@@ -169,11 +190,91 @@ public struct DPFRegenMonitor: Sendable {
         lastKnownSnapshot = DPFRegenSnapshot()
     }
 
+    public mutating func update(
+        samplesByParamId samples: [String: SamplePoint],
+        at date: Date,
+        sampledAt sampleReference: Date,
+        maxAcquisitionGapSec: TimeInterval = 25
+    ) -> (snapshot: DPFRegenSnapshot, event: DPFRegenNotificationEvent?) {
+        let rpmSamples = DiagnosticComparisonContext.rpmSamples(in: samples)
+        let recent = samples.filter { DiagnosticComparisonContext.isRecent($0.value, at: sampleReference) }
+        if let completion = confirmedCompletion, date.timeIntervalSince(completion.eventTime) > Self.postRegenWindowSeconds {
+            confirmedCompletion = nil
+        }
+        if let completion = confirmedCompletion,
+           let sample = recent[DPFDiagnosticSignals.payload18AA], sample.usableDiagnosticValue != nil,
+           DPFDiagnosticSignals.leadingWord18AA(rawHex: sample.rawHex) != nil,
+           sample.timestamp > completion.sampleTime,
+           sample.timestamp.timeIntervalSince(completion.sampleTime) <= Self.postRegenWindowSeconds {
+            let context = DiagnosticComparisonContext(samples: [sample], rpmSamples: rpmSamples, evaluatedAt: sampleReference)
+            if context.engine.state != .unverified {
+                postRegenCapture = DPFPostRegenCapture(
+                    completedAt: completion.sampleTime, rawHex: sample.rawHex, context: context,
+                    completionProof: completion.proof, completionBaseline: completion.baseline
+                )
+                confirmedCompletion = nil
+            }
+        }
+
+        let transitionIds = ["ecm_dpf_regen_progress", "ecm_dpf_forced_regen_state", "ecm_fuel_after",
+                             "ecm_dpf_temp_up", "ecm_dpf_temp_down", "ecm_dpf_interrupted_regens",
+                             "ecm_dpf_total_regens", "ecm_dpf_km_since_regen"]
+        let previousEvidenceTime = lastEvidenceSampleTime ?? .distantPast
+        let newEvidence = transitionIds.compactMap { recent[$0] }.filter {
+            $0.usableDiagnosticValue != nil && $0.timestamp > previousEvidenceTime
+        }
+        guard let evidence = newEvidence.max(by: { $0.timestamp < $1.timestamp }) else {
+            if currentPhase == .active, let lastUpdateDate, date.timeIntervalSince(lastUpdateDate) > maxAcquisitionGapSec {
+                return handleConnectionInterruption(reasonIt: "Campioni DPF recenti assenti", at: date)
+            }
+            return (lastKnownSnapshot, nil)
+        }
+        let engine = DiagnosticComparisonContext(samples: [evidence], rpmSamples: rpmSamples, evaluatedAt: sampleReference).engine
+        guard let rpm = engine.rpm else {
+            if currentPhase == .active, let lastUpdateDate, date.timeIntervalSince(lastUpdateDate) > maxAcquisitionGapSec {
+                return handleConnectionInterruption(reasonIt: "Stato motore non verificato", at: date)
+            }
+            return (lastKnownSnapshot, nil)
+        }
+        lastEvidenceSampleTime = evidence.timestamp
+        var values = recent.compactMapValues(\.usableDiagnosticValue)
+        values["ecm_rpm"] = rpm
+        // I contatori storici variano lentamente. La prova è il loro incremento rispetto al valore di base.
+        for id in ["ecm_dpf_interrupted_regens", "ecm_dpf_total_regens", "ecm_dpf_km_since_regen"] {
+            if currentPhase != .active, let baseline = samples[id], baseline.usableDiagnosticValue != nil {
+                values[id] = baseline.usableDiagnosticValue
+                completionBaselineSamples[id] = baseline
+            } else if let current = recent[id],
+                      DiagnosticComparisonContext.synchronous(
+                          samples: [current], rpmSamples: rpmSamples, evaluatedAt: sampleReference
+                      ) == nil {
+                values[id] = nil
+            }
+        }
+        let result = update(values: values, at: date, maxAcquisitionGapSec: maxAcquisitionGapSec)
+        if result.event?.kind == .completed {
+            postRegenCapture = nil
+            confirmedCompletion = nil
+            let proof = result.event?.triggeringSignals["riscontro_completamento"]
+            let proofParameterId = proof == "incremento_contatore_2218A4" ? "ecm_dpf_total_regens"
+                : (proof == "azzeramento_km_223807" ? "ecm_dpf_km_since_regen" : nil)
+            if let proofParameterId, let current = recent[proofParameterId],
+               let baseline = completionBaselineSamples[proofParameterId], baseline.timestamp < current.timestamp,
+               let context = DiagnosticComparisonContext.synchronous(samples: [current], rpmSamples: rpmSamples, evaluatedAt: sampleReference) {
+                confirmedCompletion = (date, sampleReference, context, DiagnosticSampleEvidence(sample: baseline, evaluatedAt: sampleReference))
+            }
+        } else if result.event?.kind == .active {
+            confirmedCompletion = nil
+        }
+        return result
+    }
+
     /// Gestisce un'interruzione della connessione BLE/OBD o la chiusura anomala durante una rigenerazione attiva -> `Esito indeterminato`.
     public mutating func handleConnectionInterruption(
         reasonIt: String = "Connessione OBD/BLE interrotta",
         at date: Date = Date()
     ) -> (snapshot: DPFRegenSnapshot, event: DPFRegenNotificationEvent?) {
+        confirmedCompletion = nil
         guard currentPhase == .active else {
             let snap = DPFRegenSnapshot(
                 phase: currentPhase,
@@ -187,7 +288,6 @@ public struct DPFRegenMonitor: Sendable {
                 dpfTempDownC: lastKnownSnapshot.dpfTempDownC,
                 afterInjectionMm3: lastKnownSnapshot.afterInjectionMm3,
                 cloggingPct: lastKnownSnapshot.cloggingPct,
-                sootGrams: lastKnownSnapshot.sootGrams,
                 diffPressureMbar: lastKnownSnapshot.diffPressureMbar,
                 elapsedSec: 0,
                 triggerReasonIt: reasonIt,
@@ -214,7 +314,6 @@ public struct DPFRegenMonitor: Sendable {
             voicePromptIt: "Connessione diagnostica persa durante la rigenerazione. Esito indeterminato.",
             progressPct: lastKnownSnapshot.progressPct,
             dpfTempUpC: lastKnownSnapshot.dpfTempUpC,
-            sootGrams: lastKnownSnapshot.sootGrams,
             triggeringSignals: signals
         )
         regenStartDate = nil
@@ -230,7 +329,6 @@ public struct DPFRegenMonitor: Sendable {
             dpfTempDownC: lastKnownSnapshot.dpfTempDownC,
             afterInjectionMm3: lastKnownSnapshot.afterInjectionMm3,
             cloggingPct: lastKnownSnapshot.cloggingPct,
-            sootGrams: lastKnownSnapshot.sootGrams,
             diffPressureMbar: lastKnownSnapshot.diffPressureMbar,
             elapsedSec: 0,
             triggerReasonIt: "Esito indeterminato (\(reasonIt))",
@@ -253,7 +351,6 @@ public struct DPFRegenMonitor: Sendable {
         let tempUp = values["ecm_dpf_temp_up"]
         let tempDown = values["ecm_dpf_temp_down"]
         let clog = values["ecm_dpf_clogging_pct"]
-        let soot = values["ecm_dpf_soot_grams"]
         let dp = values["ecm_dpf_diff_pressure"]
         let rpm = values["ecm_rpm"] ?? values["obd_rpm_010c"]
         let interruptedCount = values["ecm_dpf_interrupted_regens"]
@@ -285,7 +382,6 @@ public struct DPFRegenMonitor: Sendable {
         if let tempUp { signals["2218DE_temp_monte"] = String(format: "%.2f °C", tempUp) }
         if let tempDown { signals["223915_temp_valle"] = String(format: "%.2f °C", tempDown) }
         if values["ecm_fuel_after"] != nil { signals["2218CC_post_inj_after"] = String(format: "%.2f mm³", afterFuel) }
-        if let soot { signals["2218AA_fuliggine"] = String(format: "%.1f g", soot) }
         if let clog { signals["2218E4_intasamento"] = String(format: "%.1f%%", clog) }
         if let interruptedCount { signals["2218A5_interrotte"] = String(format: "%.0f", interruptedCount) }
         if let rpm { signals["giri_motore"] = String(format: "%.0f rpm", rpm) }
@@ -357,7 +453,6 @@ public struct DPFRegenMonitor: Sendable {
                         voicePromptIt: "Attenzione: rigenerazione filtro antiparticolato confermata. Evitare lo spegnimento del motore.",
                         progressPct: progress,
                         dpfTempUpC: tempUp,
-                        sootGrams: soot,
                         triggeringSignals: signals
                     )
                 } else {
@@ -379,7 +474,7 @@ public struct DPFRegenMonitor: Sendable {
                 currentPhase = .inactive
             } else if currentPhase == .active {
                 coherentInactiveCount += 1
-                let engineConfirmedStopped = (rpm != nil && rpm! < 100)
+                let engineConfirmedStopped = rpm == 0
                 if engineConfirmedStopped || coherentInactiveCount >= 2 {
                     let durationSec = regenStartDate.map { max(0, date.timeIntervalSince($0)) } ?? 0
 
@@ -394,67 +489,43 @@ public struct DPFRegenMonitor: Sendable {
                     }()
                     let kmResetConfirmed: Bool = {
                         guard let curKm = kmSinceRegen else { return false }
-                        if let baseKm = baselineKmSinceRegen, baseKm > 5.0 && curKm <= 2.0 { return true }
-                        return curKm <= 1.5 && peakProgressPct >= 50.0
+                        guard let baseKm = baselineKmSinceRegen else { return false }
+                        return baseKm > 5.0 && curKm <= 2.0
                     }()
-                    let lowPhysiologicalResidual: Bool = {
-                        if let s = soot, let c = clog { return s <= 6.5 && c <= 32.0 }
-                        if let s = soot { return s <= 6.0 }
-                        if let c = clog { return c <= 28.0 }
-                        return false
-                    }()
-
-                    let independentInterruptionProof: Bool = interruptedCounterIncremented
-                        || (engineConfirmedStopped && peakProgressPct < 82.0 && !lowPhysiologicalResidual)
-                        || ((soot ?? 0) >= 9.0 && peakProgressPct < 75.0 && !kmResetConfirmed)
-                        || ((clog ?? 0) >= 42.0 && peakProgressPct < 75.0 && !kmResetConfirmed)
-
-                    let completionConfirmed: Bool = !interruptedCounterIncremented && (
-                        totalRegensIncremented ||
-                        kmResetConfirmed ||
-                        (peakProgressPct >= 82.0 && lowPhysiologicalResidual && !engineConfirmedStopped) ||
-                        (progress >= 99.0 && !engineConfirmedStopped)
-                    )
-
+                    let completionConfirmed = !interruptedCounterIncremented &&
+                        (totalRegensIncremented || kmResetConfirmed)
                     let nextPhase: DPFRegenerationPhase
                     let title: String
                     let body: String
                     let voice: String
 
-                    if interruptedCounterIncremented || (independentInterruptionProof && !completionConfirmed) {
+                    if interruptedCounterIncremented {
                         nextPhase = .interrupted
-                        signals["riscontro_interruzione"] = interruptedCounterIncremented
-                            ? "incremento_contatore_2218A5"
-                            : (engineConfirmedStopped ? "motore_spento_con_residuo" : "fuliggine_intasamento_residui_alti")
+                        signals["riscontro_interruzione"] = "incremento_contatore_2218A5"
                         title = "Rigenerazione DPF interrotta prima della fine"
                         body = String(
-                            format: "Interruzione confermata da riscontro indipendente (picco %.0f%% in %.1f min · residuo %@ / %@).",
-                            peakProgressPct,
-                            durationSec / 60.0,
-                            soot.map { String(format: "%.1f g", $0) } ?? "N/D",
-                            clog.map { String(format: "%.0f%%", $0) } ?? "N/D"
+                            format: "Picco %.0f%% in %.1f min. Il contatore ECU delle interruzioni è aumentato.",
+                            peakProgressPct, durationSec / 60.0
                         )
                         voice = "Attenzione: rigenerazione DPF interrotta prima del completamento."
                     } else if completionConfirmed {
                         nextPhase = .completed
                         signals["riscontro_completamento"] = totalRegensIncremented
                             ? "incremento_contatore_2218A4"
-                            : (kmResetConfirmed ? "azzeramento_km_223807" : "residuo_fisiologico_post_picco")
+                            : "azzeramento_km_223807"
                         title = "Rigenerazione DPF completata"
                         body = String(
-                            format: "Puoi spegnere il motore dopo breve cooldown turbina (picco %.0f%% in %.1f min · residuo %@ / %@).",
+                            format: "Picco %.0f%% in %.1f min. Registrare il payload 2218AA dopo il completamento.",
                             peakProgressPct,
-                            durationSec / 60.0,
-                            soot.map { String(format: "%.1f g", $0) } ?? "N/D",
-                            clog.map { String(format: "%.0f%%", $0) } ?? "N/D"
+                            durationSec / 60.0
                         )
                         voice = "Rigenerazione DPF completata regolarmente."
                     } else {
                         nextPhase = .indeterminate
-                        signals["esito"] = "manca_riscontro_indipendente_contatori_o_residuo"
+                        signals["esito"] = "manca_riscontro_indipendente_contatori"
                         title = "Esito indeterminato — Fine post-iniezione senza riscontro contatori"
                         body = String(
-                            format: "Segnali rigenerazione cessati (picco %.0f%%), ma mancano contatori validati (2218A5/2218A4) o residuo fuliggine per confermare completamento o interruzione.",
+                            format: "Segnali rigenerazione cessati (picco %.0f%%), ma i contatori non confermano completamento o interruzione.",
                             peakProgressPct
                         )
                         voice = "Rigenerazione terminata con esito indeterminato."
@@ -470,7 +541,6 @@ public struct DPFRegenMonitor: Sendable {
                         voicePromptIt: voice,
                         progressPct: progress,
                         dpfTempUpC: tempUp,
-                        sootGrams: soot,
                         triggeringSignals: signals
                     )
                     regenStartDate = nil
@@ -518,7 +588,6 @@ public struct DPFRegenMonitor: Sendable {
             dpfTempDownC: tempDown,
             afterInjectionMm3: afterFuel > 0 ? afterFuel : nil,
             cloggingPct: clog,
-            sootGrams: soot,
             diffPressureMbar: dp,
             elapsedSec: elapsed,
             triggerReasonIt: triggerDesc,

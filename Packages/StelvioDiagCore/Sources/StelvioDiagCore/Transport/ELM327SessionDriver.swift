@@ -95,13 +95,14 @@ public actor ELM327SessionDriver {
     /// Canali prioritari del profilo dedicato DPF (interrogati ogni ciclo in sequenza su ECM).
     public static let dpfDedicatedFastParameterIds: [String] = [
         "ecm_dpf_diff_pressure",
-        "ecm_rpm",
         "ecm_dpf_temp_up",
         "ecm_dpf_temp_down",
-        "ecm_dpf_soot_grams",
         "ecm_dpf_clogging_pct",
         "ecm_dpf_regen_progress",
-        "ecm_fuel_after"
+        DPFDiagnosticSignals.udsStatus18E5,
+        "ecm_fuel_after",
+        "ecm_rpm",
+        "obd_rpm_010c"
     ]
 
     /// Contatori storici DPF interrogati a frequenza ridotta nel profilo dedicato DPF.
@@ -117,7 +118,8 @@ public actor ELM327SessionDriver {
         "ecm_dpf_forced_regen_state",
         "ecm_coolant_temp",
         "ecm_egt_turbo_in",
-        "ecm_inj_adv_after"
+        "ecm_inj_adv_after",
+        DPFDiagnosticSignals.payload18AA
     ]
 
     public init(transport: DiagnosticTransportProtocol, timingProfile: OBDBusTimingProfile = .autoAdaptive) {
@@ -565,44 +567,52 @@ public actor ELM327SessionDriver {
     public func recordGuidedKOEODPFZero(
         dpDefinition: ParameterDefinition,
         rpmDefinition: ParameterDefinition,
+        obdRPMDefinition: ParameterDefinition? = nil,
         sampleCount: Int = 3,
         sessionStart: Date = Date()
     ) async -> KOEOZeroCalibrationOutcome {
-        let checkBatch = await pollParameters([rpmDefinition], sessionStart: sessionStart, scheduleMode: .uniformEveryCycle)
-        guard let rpmSample = checkBatch.first(where: { $0.parameterId == rpmDefinition.id }),
-              let rpmValue = rpmSample.value else {
-            let reason = checkBatch.first?.attemptStatus?.explanationIt ?? "Impossibile verificare regime motore (221000): controllare quadro acceso MAR."
-            return .blocked(reasonIt: reason)
-        }
-        guard rpmValue <= 50.0 else {
-            return .blocked(reasonIt: String(format: "Motore acceso (%.0f giri/min): spegnere il motore e lasciare solo il quadro acceso (MAR) per registrare lo zero del ΔP.", rpmValue))
-        }
+        await acquireBusLock()
+        defer { releaseBusLock() }
 
-        var collectedValues: [Double] = []
-        var rawHexes: [String] = []
-        var rawInts: [Int] = []
-
+        guard rpmDefinition.id == "ecm_rpm", dpDefinition.id == "ecm_dpf_diff_pressure",
+              let obdRPMDefinition, obdRPMDefinition.id == "obd_rpm_010c" else {
+            return .blocked(reasonIt: "Per la verifica KOEO sono richiesti 2218E2 e il regime SAE 010C.")
+        }
+        let rpmDefinitions = [rpmDefinition, obdRPMDefinition]
+        var before = await pollParametersUnlocked(rpmDefinitions, sessionStart: sessionStart)
+        var collected: [SamplePoint] = []
+        var observations: [DiagnosticComparisonContext] = []
         for _ in 0..<max(1, sampleCount) {
-            let pts = await pollParameters([dpDefinition], sessionStart: sessionStart, scheduleMode: .uniformEveryCycle)
-            if let s = pts.first(where: { $0.parameterId == dpDefinition.id }), let val = s.value {
-                collectedValues.append(val)
-                rawHexes.append(s.rawHex)
-                if let rInt = s.rawInteger { rawInts.append(rInt) }
-            } else {
-                let failReason = pts.first?.attemptStatus?.explanationIt ?? "Lettura 2218E2 fallita"
-                return .blocked(reasonIt: "Zero ΔP non registrabile: \(failReason)")
+            let initialCheck = DiagnosticComparisonContext(samples: [], rpmSamples: before, evaluatedAt: Date())
+            guard initialCheck.engine.state == .stopped else {
+                return .blocked(reasonIt: "Zero ΔP non registrabile. Serve una lettura SAE 010C recente a 0 giri/min. " + initialCheck.summaryIt)
             }
+            let reading = await pollParametersUnlocked([dpDefinition], sessionStart: sessionStart)
+            guard let pressure = reading.first, pressure.usableDiagnosticValue != nil else {
+                return .blocked(reasonIt: "Zero ΔP non registrabile. " + (reading.first?.attemptStatus?.explanationIt ?? "Lettura 2218E2 fallita"))
+            }
+            let after = await pollParametersUnlocked(rpmDefinitions, sessionStart: sessionStart)
+            let checkedAt = Date()
+            let checks = [before, after].map {
+                DiagnosticComparisonContext(samples: [pressure], rpmSamples: $0, evaluatedAt: checkedAt)
+            }
+            guard checks.allSatisfy({ $0.engine.state == .stopped }) else {
+                return .blocked(reasonIt: "Zero ΔP non registrabile. Regime non verificato a 0 giri/min prima e dopo la lettura. " + checks.map(\.summaryIt).joined(separator: " · "))
+            }
+            collected.append(pressure)
+            observations.append(DiagnosticComparisonContext(samples: [pressure], rpmSamples: before + after, evaluatedAt: checkedAt))
+            before = after
         }
 
-        let meanOffset = collectedValues.reduce(0, +) / Double(collectedValues.count)
+        let meanOffset = collected.compactMap(\.usableDiagnosticValue).reduce(0, +) / Double(collected.count)
         return .recorded(
             KOEODPFZeroCalibration(
-                recordedAt: Date(),
                 offsetMbar: meanOffset,
-                sampleCount: collectedValues.count,
-                rawHexSamples: rawHexes,
-                rawIntSamples: rawInts,
-                verifiedEngineOffRPM: rpmValue
+                sampleCount: collected.count,
+                rawHexSamples: collected.map(\.rawHex),
+                rawIntSamples: collected.compactMap(\.rawInteger),
+                verifiedEngineOffRPM: 0,
+                observations: observations
             )
         )
     }
@@ -619,15 +629,40 @@ public actor ELM327SessionDriver {
         cycleIndex: Int = 0,
         scheduleMode: PollingScheduleMode = .uniformEveryCycle,
         useFrameCountOptimization: Bool = true,
-        allCatalogParameters: [ParameterDefinition] = []
+        allCatalogParameters: [ParameterDefinition] = [],
+        prioritizeDPFCompletionEvidence: Bool = false
     ) async -> [SamplePoint] {
         await acquireBusLock()
         defer { releaseBusLock() }
+        return await pollParametersUnlocked(
+            params, sessionStart: sessionStart, totalChannelCount: totalChannelCount,
+            cycleIndex: cycleIndex, scheduleMode: scheduleMode, useFrameCountOptimization: useFrameCountOptimization,
+            allCatalogParameters: allCatalogParameters, prioritizeDPFCompletionEvidence: prioritizeDPFCompletionEvidence
+        )
+    }
+
+    private func pollParametersUnlocked(
+        _ params: [ParameterDefinition],
+        sessionStart: Date,
+        totalChannelCount: Int? = nil,
+        cycleIndex: Int = 0,
+        scheduleMode: PollingScheduleMode = .uniformEveryCycle,
+        useFrameCountOptimization: Bool = true,
+        allCatalogParameters: [ParameterDefinition] = [],
+        prioritizeDPFCompletionEvidence: Bool = false
+    ) async -> [SamplePoint] {
         var samples: [SamplePoint] = []
             let activeCount = totalChannelCount ?? params.count
 
             let calculatedParams = params.filter { $0.serviceHex.uppercased() == "CALC" }
-            let rawBusParams = params.filter { $0.serviceHex.uppercased() != "CALC" }
+            var rawBusParams = params.filter { $0.serviceHex.uppercased() != "CALC" }
+            let needsPower = calculatedParams.contains { $0.id == "calc_power_cv" }
+            let powerSources = needsPower ? AppCalculatedEvaluator.powerSourceIds : []
+            for id in powerSources where !rawBusParams.contains(where: { $0.id == id }) {
+                if let definition = allCatalogParameters.first(where: { $0.id == id }) {
+                    rawBusParams.append(definition)
+                }
+            }
             let orderedBusParams = PairedSignalEvaluator.enforceAdjacentPairOrder(rawBusParams)
 
             let scheduledBusParams: [ParameterDefinition]
@@ -698,7 +733,16 @@ public actor ELM327SessionDriver {
             }
             var headerClusterOrder: [String] = []
             var paramsByHeaderCluster: [String: [ParameterDefinition]] = [:]
-            for p in scheduledBusParams {
+            // Dai priorità ai contatori di conferma e al payload richiesto alla fine della rigenerazione.
+            let completionSources = prioritizeDPFCompletionEvidence
+                ? ["ecm_dpf_interrupted_regens", "ecm_dpf_total_regens", "ecm_dpf_km_since_regen",
+                   DPFDiagnosticSignals.payload18AA, "ecm_rpm", "obd_rpm_010c"]
+                : []
+            let supplementalSources = rawBusParams.filter { p in
+                (powerSources.contains(p.id) || completionSources.contains(p.id))
+                    && !scheduledBusParams.contains(where: { $0.id == p.id })
+            }
+            for p in scheduledBusParams + supplementalSources {
                 let hKey = "\(p.canRequestHeader)|\(p.canResponseHeader)"
                 if paramsByHeaderCluster[hKey] == nil {
                     headerClusterOrder.append(hKey)
@@ -720,7 +764,17 @@ public actor ELM327SessionDriver {
                 }
             }
 
-            for group in groups {
+            // Legge le sorgenti della potenza e gli indizi di fine rigenerazione vicino al regime di riferimento.
+            let powerReadOrder = needsPower ? AppCalculatedEvaluator.powerSourceIds : []
+            let readLast = (completionSources + powerReadOrder).reduce(into: [BusGroup]()) { ordered, id in
+                if let group = groups.first(where: { $0.members.contains { $0.id == id } }),
+                   !ordered.contains(where: { $0.key == group.key }) {
+                    ordered.append(group)
+                }
+            }
+            let lastKeys = Set(readLast.map(\.key))
+            let groupsToRead = groups.filter { !lastKeys.contains($0.key) } + readLast
+            for group in groupsToRead {
                 let rep = group.representative
                 let t0 = Date()
                 do {
@@ -905,7 +959,8 @@ public actor ELM327SessionDriver {
                 }
             }
 
-            // Calcolo canali derivati a costo zero sul bus CAN
+            // La potenza usa solo le letture sorgente di questo ciclo.
+            let cycleSamples = Dictionary(samples.map { ($0.parameterId, $0) }, uniquingKeysWith: { _, newer in newer })
             for calcParam in calculatedParams {
                 let now = Date()
                 let elapsed = max(0, now.timeIntervalSince(sessionStart))
@@ -913,17 +968,23 @@ public actor ELM327SessionDriver {
                 if health.sessionStartDate == nil { health.sessionStartDate = sessionStart }
                 health.totalRequests += 1
                 health.activeChannelCount = activeCount
-                if let computed = AppCalculatedEvaluator.evaluate(definitionId: calcParam.id, valuesByParamId: latestValuesCache) {
+                let power = calcParam.id == "calc_power_cv"
+                    ? AppCalculatedEvaluator.estimatePower(samplesByParamId: cycleSamples, at: now) : nil
+                let value = calcParam.id == "calc_power_cv"
+                    ? power?.value : AppCalculatedEvaluator.evaluate(definitionId: calcParam.id, valuesByParamId: latestValuesCache)
+                if let computed = value {
                     health.recordValidSample(value: computed, rawHex: "CALC", rawInt: nil, at: now, latencyMs: 0)
                     channelHealth[calcParam.id] = health
                     latestValuesCache[calcParam.id] = computed
-                    let sp = SamplePoint(parameterId: calcParam.id, timestamp: now, elapsedSec: elapsed, value: computed, rawHex: "CALC", requestedCommandHex: "CALC", latencyMs: 0, freshness: .fresh, attemptStatus: .valid)
+                    let sp = SamplePoint(parameterId: calcParam.id, timestamp: now, elapsedSec: elapsed, value: computed, rawHex: "CALC", requestedCommandHex: "CALC", latencyMs: 0, freshness: .fresh, attemptStatus: .valid, comparisonContext: power?.context)
                     lastValidSamples[calcParam.id] = sp
                     samples.append(sp)
                 } else {
-                    let st = ReadAttemptStatus.decodeFailed(reasonIt: "In attesa dei canali sorgente validi")
+                    let reason = "In attesa di sorgenti valide e sincrone"
+                    let st = ReadAttemptStatus.decodeFailed(reasonIt: reason)
                     health.recordFailedAttempt(status: st, rawHex: "", at: now)
                     channelHealth[calcParam.id] = health
+                    samples.append(SamplePoint(parameterId: calcParam.id, timestamp: now, elapsedSec: elapsed, value: nil, rawHex: "CALC", requestedCommandHex: "CALC", latencyMs: 0, freshness: .missing(reasonIt: reason), attemptStatus: st, comparisonContext: power?.context))
                 }
             }
 
@@ -959,12 +1020,67 @@ public actor ELM327SessionDriver {
     public func readPassiveC1CANBroadcastSnapshot() async -> C1CANBroadcastSnapshot {
         await acquireBusLock()
         defer { releaseBusLock() }
+        return await readPassiveC1CANBroadcastSnapshotUnlocked(includeDPF: true)
+    }
 
+    public func captureUnfilteredC1CAN() async throws -> String {
+        await acquireBusLock()
+        defer { releaseBusLock() }
+        let result: Result<String, Error>
+        do {
+            for command in ["ATSP6", "ATCAF0", "ATH1", "ATAR"] {
+                let response = try await transport.sendCommand(command, timeoutSec: 1.5)
+                guard response.uppercased().contains("OK") else {
+                    throw TransportError.writeRejected("Adattatore incompatibile con \(command) durante la cattura CAN")
+                }
+            }
+            let startedAt = Date()
+            let raw = try await transport.sendCommand("ATMA", timeoutSec: 20)
+            let finishedAt = Date()
+            result = .success("""
+            # C1-CAN 11 bit, 500 kbps, ascolto passivo senza filtro per ID
+            # Inizio UTC \(startedAt.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+            # Fine UTC \(finishedAt.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+            # Testo ELM327 in ordine di ricezione. I timestamp delimitano la finestra.
+
+            \(raw.isEmpty ? "Nessun dato restituito dall'adattatore" : raw)
+            """)
+        } catch {
+            result = .failure(error)
+        }
+        await Task {
+            _ = try? await transport.sendCommand("X", timeoutSec: 0.6)
+            await restoreUDSAfterPassiveCAN()
+        }.value
+        return try result.get()
+    }
+
+    public func readOilPressureSample(rpmDefinition: ParameterDefinition?, sessionStart: Date) async -> SamplePoint {
+        await acquireBusLock()
+        defer { releaseBusLock() }
+        let startedAt = Date()
+        let snapshot = await readPassiveC1CANBroadcastSnapshotUnlocked(includeDPF: false)
+        let timestamp = snapshot.oilCapturedAt ?? snapshot.capturedAt
+        let rawHex = snapshot.rawFrame04B2Hex ?? ""
+        func sample(context: DiagnosticComparisonContext? = nil) -> SamplePoint {
+            OilPressureCAN.sample(
+                rawHex: rawHex, timestamp: timestamp, elapsedSec: max(0, timestamp.timeIntervalSince(sessionStart)),
+                latencyMs: timestamp.timeIntervalSince(startedAt) * 1000, context: context
+            )
+        }
+        guard snapshot.oilPressureBar != nil, let rpmDefinition, rpmDefinition.id == "obd_rpm_010c" else { return sample() }
+        let rpm = await pollParametersUnlocked([rpmDefinition], sessionStart: sessionStart)
+        let context = DiagnosticComparisonContext(samples: [sample()], rpmSamples: rpm, evaluatedAt: Date())
+        return sample(context: context)
+    }
+
+    private func readPassiveC1CANBroadcastSnapshotUnlocked(includeDPF: Bool) async -> C1CANBroadcastSnapshot {
         var oilPress: Double?
         var oilTemp: Double?
         var oilMin: Bool?
         var oilOver: Bool?
         var raw4B2: String?
+        var oilCapturedAt: Date?
         var dpfDirty: Bool?
         var regenRaw: Int?
         var regenDesc: String?
@@ -974,11 +1090,12 @@ public actor ELM327SessionDriver {
         _ = try? await transport.sendCommand("ATCAF0", timeoutSec: 1.5)
         _ = try? await transport.sendCommand("ATH1", timeoutSec: 1.5)
 
-        if (try? await transport.sendCommand("ATCRA 4B2", timeoutSec: 1.5)) != nil {
-            if let r = try? await transport.sendCommand("ATMA", timeoutSec: 1.4),
-               let msg = ISOTPReassembler.parseRawELMResponse(r, defaultHeader: "4B2").first(where: { $0.payload.count >= 4 }) {
-                raw4B2 = msg.payloadHex
-                if let dec = C1CANBroadcastDecoder.decode04B2(msg.payload) {
+        if (try? await transport.sendCommand("ATCRA \(OilPressureCAN.frameID)", timeoutSec: 1.5)) != nil {
+            if let r = try? await transport.sendCommand("ATMA", timeoutSec: includeDPF ? 1.4 : 1.0),
+               let bytes = C1CANBroadcastDecoder.lastMonitorFrame(in: r, id: OilPressureCAN.frameID) {
+                oilCapturedAt = Date()
+                raw4B2 = bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
+                if let dec = C1CANBroadcastDecoder.decode04B2(bytes) {
                     oilPress = dec.oilPressureBar
                     oilTemp = dec.oilTempC
                     oilMin = dec.minWarning
@@ -988,11 +1105,11 @@ public actor ELM327SessionDriver {
             _ = try? await transport.sendCommand("X", timeoutSec: 0.6)
         }
 
-        if (try? await transport.sendCommand("ATCRA 5AE", timeoutSec: 1.5)) != nil {
+        if includeDPF, (try? await transport.sendCommand("ATCRA 5AE", timeoutSec: 1.5)) != nil {
             if let r = try? await transport.sendCommand("ATMA", timeoutSec: 1.6),
-               let msg = ISOTPReassembler.parseRawELMResponse(r, defaultHeader: "5AE").first(where: { $0.payload.count >= 6 }) {
-                raw5AE = msg.payloadHex
-                if let dec = C1CANBroadcastDecoder.decode05AE(msg.payload) {
+               let bytes = C1CANBroadcastDecoder.lastMonitorFrame(in: r, id: "5AE") {
+                raw5AE = bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
+                if let dec = C1CANBroadcastDecoder.decode05AE(bytes) {
                     dpfDirty = dec.dpfDirty
                     regenRaw = dec.modeRaw
                     regenDesc = dec.modeDescriptionIt
@@ -1001,12 +1118,7 @@ public actor ELM327SessionDriver {
             _ = try? await transport.sendCommand("X", timeoutSec: 0.6)
         }
 
-        // Ripristina sempre rigorosamente la sessione UDS 29-bit a 500 kbps
-        _ = try? await transport.sendCommand("ATSP7", timeoutSec: 1.5)
-        _ = try? await transport.sendCommand("ATCAF1", timeoutSec: 1.5)
-        _ = try? await transport.sendCommand("ATAR", timeoutSec: 1.5)
-        currentHeader = ""
-        currentCRA = ""
+        await restoreUDSAfterPassiveCAN()
 
         return C1CANBroadcastSnapshot(
             capturedAt: Date(),
@@ -1015,11 +1127,20 @@ public actor ELM327SessionDriver {
             oilMinWarningActive: oilMin,
             oilOverfillWarningActive: oilOver,
             rawFrame04B2Hex: raw4B2,
+            oilCapturedAt: oilCapturedAt,
             dpfDirtyLampActive: dpfDirty,
             dpfRegenModeRaw: regenRaw,
             dpfRegenModeDescriptionIt: regenDesc,
             rawFrame05AEHex: raw5AE
         )
+    }
+
+    private func restoreUDSAfterPassiveCAN() async {
+        _ = try? await transport.sendCommand("ATSP7", timeoutSec: 1.5)
+        _ = try? await transport.sendCommand("ATCAF1", timeoutSec: 1.5)
+        _ = try? await transport.sendCommand("ATAR", timeoutSec: 1.5)
+        currentHeader = ""
+        currentCRA = ""
     }
 
     private func recordBusLatencyAndAdaptUnlocked(latencyMs: Double, hadTimeoutOrNoData: Bool) async {

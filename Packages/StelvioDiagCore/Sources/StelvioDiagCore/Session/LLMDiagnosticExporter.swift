@@ -36,7 +36,14 @@ public enum LLMDiagnosticExporter {
         public let imaRecords: [InjectorIMARecord]
         public let flightRecorder: ECUFlightRecorderSnapshot?
         public let c1BroadcastSnapshot: C1CANBroadcastSnapshot?
+        public let latestOilPressureAttempt: SamplePoint?
         public let regenEvents: [String]
+        public let pairedComparisons: [PairedSignalComparison]?
+        public let verifiedDPFZero: KOEODPFZeroCalibration?
+        public let postRegenCapture: DPFPostRegenCapture?
+        public let latestDPF18AASample: SamplePoint?
+        public let latestDPF18AAHistogram: DPF18AAHistogram?
+        public let latestPowerContext: DiagnosticComparisonContext?
         public let markers: [ReplayMarker]
         public let parameterSummaries: [ParameterSummary]
         public let timeSeriesCSVCompact: String
@@ -84,10 +91,11 @@ public enum LLMDiagnosticExporter {
 
         \n## 2. Vincoli Hardware/Firmware Specifici (Anti-Allucinazione AI)
         - **Variante `10SW021276` (`G141_V3`) / `10SW043727` (`G142_V1`)**: motorizzazione **2.2 JTDm 210 CV Q4 Euro 6b con NSC + DPF**, **SENZA AdBlue/SCR**. Non suggerire controlli su iniettore urea o serbatoio AdBlue se la variante è `e6b` (il modulo DCU Continental `18DA01F1` è presente solo sulle Euro 6d).
-        - **Pressione e Temperatura Olio**: via UDS `$22` questa variante espone pressostato bistadio (`22194D`) e solenoide pompa variabile (`22194F`, mentre `22130A`/`221302` sono esclusivi del 2.0T Multiair benzina); tuttavia su broadcast C1-CAN 11-bit (`0x4B2` sui pin 6/14 a 500 kbps) la centralina pubblica pressione olio in bar e temperatura olio in °C quando viene eseguita la lettura passiva.
-        - **Stati Rigenerazione DPF & Purga NSC Euro 6b**: sul frame C1-CAN `0x5AE` (e DID candidato `2218E5`) i valori `3 = NSC De-NOx` e `4 = NSC De-SOx` indicano purghe termiche del catalizzatore accumulo NOx Euro 6b, da non confondere con rigenerazioni antiparticolato fallite (`1 = DPF LO`, `2 = DPF HI`).
+        - **Pressione e temperatura olio**. Il 2.2 JTDm ha un sensore sullo scambiatore. La ECU trasmette la pressione in bar nel CAN `0x4B2`; può applicare valori sostitutivi. I DID `22194D` e `22194F` espongono rispettivamente uno stato e il comando pompa. Per verificare la pressione fisica serve un manometro.
+        - **Stati DPF e NSC**: nel frame CAN `0x5AE` i valori `1/2` indicano DPF LO/HI, mentre `3/4` indicano NSC De-NOx/De-SOx. Il DID `2218E5` restituisce un numero a 7 bit. La sua corrispondenza con il frame CAN resta da verificare.
         - **Allineamento Boost**: `221959` (obiettivo) e `22195A` (misurato MAP) sono entrambi in **mbar assoluti**, confrontati con barometrica `221956` (~1000 mbar s.l.m.).
-        - **Logica DPF `10SW043727` (`G142_V1`)**: residuo fisiologico a fine rigenerazione pari a `3.5–4.9 g` (~20%, `PFltLd_mSotResi_CUR`); il ramo `PFltLd_swtFlwRstnRgn_C = 1` può innescare rigenerazioni brevi (~3 min) se il `ΔP 2218E2` ha deriva KOEO (`> 2 mbar`) o se è stato eseguito un reset *Sostituzione DPF* (`223806`) su filtro usato.
+        - **Istogramma 2218AA**. Sul firmware 10SW043727 i primi due byte riportano i minuti conteggiati e i dieci successivi le quote intere per classe. Il significato delle classi resta da identificare. Per ottenere la massa di fuliggine serve un DID differente.
+        - **Pressione differenziale 2218E2**. Il firmware 10SW043727 conferma la sorgente e il formato a 2 byte. Per verificare la conversione in mbar serve il confronto con un manometro differenziale a portata comparabile.
         - **Sicurezza**: in presenza di dati normali senza DTC né scostamenti, segnalare esplicitamente che la sola diagnosi OBD non basta e indicare prove fisiche indipendenti.
 
         ## 3. Centraline Identificate & Scatola Nera ECU
@@ -115,9 +123,12 @@ public enum LLMDiagnosticExporter {
         if let bc = session.c1BroadcastSnapshot {
             let pStr = bc.oilPressureBar.map { String(format: "%.1f bar", $0) } ?? "-"
             let tStr = bc.oilTemperatureC.map { String(format: "%.0f °C", $0) } ?? "-"
-            let minWarn = bc.oilMinWarningActive.map { $0 ? "ATTIVA" : "spenta" } ?? "-"
+            let minWarn = bc.oilLowLevelActive.map { $0 ? "attivo" : "spento" } ?? "-"
             let modeStr = bc.dpfRegenModeDescriptionIt ?? "-"
-            out += "\n- **Broadcast C1-CAN 11-bit (`0x4B2` / `0x5AE`)**: Pressione Olio `\(pStr)` · Temp. Olio `\(tStr)` · Spia Min Olio `\(minWarn)` (`\(bc.rawFrame04B2Hex ?? "-")`) · Stato DPF/NSC `\(modeStr)` (`\(bc.rawFrame05AEHex ?? "-")`)"
+            out += "\n- **Istantanea C1-CAN (`0x4B2` / `0x5AE`)** · Pressione olio trasmessa `\(pStr)` · Temp. olio `\(tStr)` · Livello minimo olio `\(minWarn)` (`\(bc.rawFrame04B2Hex ?? "-")`) · Stato DPF/NSC `\(modeStr)` (`\(bc.rawFrame05AEHex ?? "-")`)"
+        }
+        if let sample = session.latestOilPressureAttempt {
+            out += "\n" + ReportExporter.oilPressureLine(sample: sample)
         }
 
         if !session.imaRecords.isEmpty {
@@ -150,9 +161,30 @@ public enum LLMDiagnosticExporter {
             }
         }
 
+        if !session.pairedComparisons.isEmpty {
+            out += "\n### Provenienza dei confronti\n"
+            for pair in session.pairedComparisons {
+                out += "- \(pair.titleIt) · \(pair.summaryWithContextIt)\n"
+            }
+        }
+        if let zero = session.koeoDPFZero, zero.hasVerifiedEngineOff {
+            for observation in zero.observations ?? [] {
+                out += "\n- Zero ΔP KOEO · \(observation.summaryIt)"
+            }
+        }
+        if let context = session.samples.last(where: { $0.parameterId == "calc_power_cv" })?.comparisonContext {
+            out += "\n- Ultimo calcolo potenza · \(context.summaryIt)"
+        }
+        if let capture = session.postRegenCapture {
+            out += "\n- \(capture.summaryIt)"
+        }
+        if let sample = session.latestDPF18AASample {
+            out += "\n" + ReportExporter.latestDPF18AALine(sample: sample, readECUSoftwareNumber: cal.readECUSoftwareNumber)
+        }
+
         out += "\n## 7. Statistiche Parametri Validati (`Natura / Stato / KOEO / Min / Media / P95 / Max / Ultimo`)\n"
         let grouped = Dictionary(grouping: session.samples, by: \.parameterId)
-        let summaries = buildSummaries(grouped: grouped, parametersById: parametersById)
+        let summaries = buildSummaries(grouped: grouped, parametersById: parametersById, koeoZero: session.koeoDPFZero)
         out += "| Parametro | ECU | Servizio | Natura | Stato Dato | KOEO | Min | Media | P95 | Max | Ultimo | Unità |\n"
         out += "|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---|\n"
         for s in summaries {
@@ -198,7 +230,13 @@ public enum LLMDiagnosticExporter {
         redactPersonalData: Bool = true
     ) -> String {
         let grouped = Dictionary(grouping: session.samples, by: \.parameterId)
-        let summaries = buildSummaries(grouped: grouped, parametersById: parametersById)
+        let summaries = buildSummaries(grouped: grouped, parametersById: parametersById, koeoZero: session.koeoDPFZero)
+        let cal = session.calibrationVerification ?? CalibrationIdentityResolver.resolve(
+            selectedVariantId: session.variantId,
+            ecuIdentities: session.ecuIdentities,
+            flightRecorder: session.flightRecorder
+        )
+        let latestDPF18AA = session.latestDPF18AASample
         let payload = AIJSONPayload(
             schema: "stelvio.diag.llms-context.v1",
             exportedAtISO8601: ISO8601DateFormatter().string(from: Date()),
@@ -211,8 +249,10 @@ public enum LLMDiagnosticExporter {
             firmwareConstraints: [
                 "Bosch EDC17C69 Alfa Romeo Stelvio 2.2 JTDm 210CV Q4",
                 "Variante Euro 6b NSC priva di sistema AdBlue/SCR (DCU 18DA01F1 solo su Euro 6d)",
-                "Via UDS $22 solo switch olio 22194D e stadio pompa 22194F; pressione/temperatura olio reali disponibili da broadcast passivo C1-CAN 0x4B2",
-                "Broadcast C1-CAN 0x5AE distingue rigenerazione DPF (1/2) da purga NSC Euro 6b De-NOx (3) e De-SOx (4)",
+                "Il sensore olio del 2.2 JTDm è sullo scambiatore. CAN 0x4B2 trasporta pressione e temperatura ECU. 22194D è uno stato e 22194F il comando pompa.",
+                "Broadcast C1-CAN 0x5AE distingue rigenerazione DPF (1/2) da purga NSC (3/4). 2218E5 è uno stato UDS numerico di 7 bit con mappa da verificare.",
+                "Sul 10SW043727 2218AA restituisce minuti conteggiati e dieci quote percentuali per classe. La natura delle classi resta da identificare.",
+                "La conversione di 2218E2 in mbar richiede un confronto con manometro differenziale a portata comparabile.",
                 "Boost 221959/22195A in mbar assoluti confrontati con barometrica 221956"
             ],
             busTiming: busTiming,
@@ -222,7 +262,16 @@ public enum LLMDiagnosticExporter {
             imaRecords: session.imaRecords,
             flightRecorder: sanitizeFlightRecorder(session.flightRecorder, redact: redactPersonalData),
             c1BroadcastSnapshot: session.c1BroadcastSnapshot,
+            latestOilPressureAttempt: session.latestOilPressureAttempt,
             regenEvents: session.regenEventsLog,
+            pairedComparisons: session.pairedComparisons.filter { $0.context != nil },
+            verifiedDPFZero: session.koeoDPFZero.flatMap { $0.hasVerifiedEngineOff ? $0 : nil },
+            postRegenCapture: session.postRegenCapture,
+            latestDPF18AASample: latestDPF18AA,
+            latestDPF18AAHistogram: latestDPF18AA.flatMap {
+                DPF18AAHistogram.decode(rawHex: $0.rawHex, readECUSoftwareNumber: cal.readECUSoftwareNumber)
+            },
+            latestPowerContext: session.samples.last(where: { $0.parameterId == "calc_power_cv" })?.comparisonContext,
             markers: session.markers,
             parameterSummaries: summaries,
             timeSeriesCSVCompact: buildCompactTimeSeriesCSV(samples: session.samples, maxRows: 120)
@@ -238,43 +287,51 @@ public enum LLMDiagnosticExporter {
 
     private static func buildSummaries(
         grouped: [String: [SamplePoint]],
-        parametersById: [String: ParameterDefinition]
+        parametersById: [String: ParameterDefinition],
+        koeoZero: KOEODPFZeroCalibration?
     ) -> [AIJSONPayload.ParameterSummary] {
         grouped.keys.sorted().map { paramId in
             let pts = (grouped[paramId] ?? []).sorted { $0.elapsedSec < $1.elapsedSec }
-            let vals = pts.compactMap(\.value)
+            let rawPayload = paramId == DPFDiagnosticSignals.payload18AA
+            let isUDSStatus = paramId == DPFDiagnosticSignals.udsStatus18E5
+            let vals = pts.compactMap { sample in
+                paramId == "calc_power_cv" && sample.comparisonContext == nil ? nil : sample.value
+            }
             let p = parametersById[paramId]
-            let sortedVals = vals.sorted()
+            let isOilPressure = paramId == OilPressureCAN.parameterId
+            let sortedVals = rawPayload || isUDSStatus ? [] : vals.sorted()
             let p95 = sortedVals.isEmpty ? nil : sortedVals[min(sortedVals.count - 1, Int(Double(sortedVals.count) * 0.95))]
-            let avg = vals.isEmpty ? nil : (vals.reduce(0, +) / Double(vals.count))
-            let koeo = pts.first(where: { $0.elapsedSec <= 0.5 && $0.value != nil })?.value
+            let avg = sortedVals.isEmpty ? nil : (sortedVals.reduce(0, +) / Double(sortedVals.count))
+            let koeo = paramId == "ecm_dpf_diff_pressure"
+                ? koeoZero.flatMap { $0.hasVerifiedEngineOff ? $0.offsetMbar : nil }
+                : nil
             return AIJSONPayload.ParameterSummary(
                 id: paramId,
-                nameIt: p?.nameIt ?? paramId,
+                nameIt: isOilPressure ? OilPressureCAN.nameIt : p?.nameIt ?? paramId,
                 ecu: p?.ecu ?? "ECM",
-                serviceAndDid: p.map { "$\($0.serviceHex) \($0.didOrPidHex)" } ?? "-",
-                signalKind: p?.signalKind.labelIt ?? "-",
-                unit: p?.unit ?? "",
+                serviceAndDid: isOilPressure ? "CAN 0x4B2" : p.map { "$\($0.serviceHex) \($0.didOrPidHex)" } ?? "-",
+                signalKind: isOilPressure ? "Broadcast ECU" : p?.signalKind.labelIt ?? "-",
+                unit: isOilPressure ? OilPressureCAN.unit : p?.unit ?? "",
                 sampleCount: vals.count,
                 koeoValue: koeo,
                 minValue: sortedVals.first,
                 avgValue: avg,
                 p95Value: p95,
                 maxValue: sortedVals.last,
-                lastValue: vals.last
+                lastValue: rawPayload ? nil : vals.last
             )
         }
     }
 
     private static func buildCompactTimeSeriesCSV(samples: [SamplePoint], maxRows: Int) -> String {
-        let valid = samples.filter { $0.value != nil }.sorted { $0.elapsedSec < $1.elapsedSec }
+        let valid = samples.filter { $0.value != nil && ($0.parameterId != "calc_power_cv" || $0.comparisonContext != nil) }.sorted { $0.elapsedSec < $1.elapsedSec }
         let strideStep = max(1, (valid.count + maxRows - 1) / max(1, maxRows))
         var lines = ["t_s,param_id,val,raw_hex"]
         for idx in stride(from: 0, to: valid.count, by: strideStep) {
             let s = valid[idx]
-            if let v = s.value {
-                lines.append(String(format: "%.2f,%@,%.3f,%@", s.elapsedSec, s.parameterId, v, s.rawHex))
-            }
+            let value = s.parameterId == DPFDiagnosticSignals.payload18AA
+                ? "" : (s.value.map { String(format: "%.3f", $0) } ?? "")
+            lines.append(String(format: "%.2f,%@,%@,%@", s.elapsedSec, s.parameterId, value, s.rawHex))
         }
         return lines.joined(separator: "\n") + "\n"
     }

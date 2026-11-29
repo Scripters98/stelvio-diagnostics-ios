@@ -51,7 +51,7 @@ struct StelvioDiagCLI {
             print("  DTC letti: \(dtcs.map(\.code).joined(separator: ", "))")
 
             var allSamples: [SamplePoint] = []
-            var koeoValues: [String: Double] = [:]
+            var lastAttempts: [String: SamplePoint] = [:]
             var latestValues: [String: Double] = [:]
             let start = Date()
 
@@ -64,8 +64,8 @@ struct StelvioDiagCLI {
                 let frameSamples = await driver.pollParameters(targetParams, sessionStart: start)
                 allSamples.append(contentsOf: frameSamples)
                 for s in frameSamples {
+                    lastAttempts[s.parameterId] = s
                     if let v = s.value {
-                        if idx == 0 { koeoValues[s.parameterId] = v }
                         latestValues[s.parameterId] = v
                     }
                 }
@@ -75,8 +75,9 @@ struct StelvioDiagCLI {
                 variantId: template.vehicleProfile.variantId,
                 dtcs: dtcs,
                 latestValues: latestValues,
-                koeoValues: koeoValues,
-                symptomFocus: template.scenarioTag
+                pairedComparisons: PairedSignalEvaluator.evaluateAll(samplesByParamId: lastAttempts),
+                symptomFocus: template.scenarioTag,
+                latestSamples: lastAttempts
             )
 
             for a in analyses {
@@ -148,7 +149,7 @@ struct StelvioDiagCLI {
         let faultDriver = ELM327SessionDriver(transport: faultTransport)
         _ = try await faultDriver.initializeELM()
         let faultSamples = await faultDriver.pollParameters(
-            [byId["ecm_dpf_soot_grams"]!, byId["cand_ecm_oil_temp_gme"]!, byId["ecm_rail_measured"]!],
+            [byId[DPFDiagnosticSignals.payload18AA]!, byId["cand_ecm_oil_temp_gme"]!, byId["ecm_rail_measured"]!],
             sessionStart: Date()
         )
         try check(faultSamples[0].freshness.isMissingOrStale, "2218AA troncata marcata mancante")
@@ -274,7 +275,7 @@ struct StelvioDiagCLI {
         try check(bundle.parameters.count >= 85 && bundle.dtcs.count >= 30, "Catalogo espanso (>=85 param, >=30 DTC)")
         try check(ActiveDiagnosticsService.catalog.count == 10 && AdaptationService.catalog.count == 11, "Catalogo Attuatori (10) e Procedure (11)")
         try check(byId["ecm_rpm"]?.optimizedELMCommand == "221000 1", "Frame-count hint su Single-Frame")
-        try check(byId["ecm_dpf_soot_grams"]?.optimizedELMCommand == "2218AA", "Nessun ' 1' su Multi-Frame")
+        try check(byId[DPFDiagnosticSignals.payload18AA]?.optimizedELMCommand == "2218AA", "Nessun ' 1' su Multi-Frame")
 
         let optTransport = ReplayTransport(template: template)
         _ = try await optTransport.connect(adapterId: "OPT-CLI")
@@ -308,18 +309,18 @@ struct StelvioDiagCLI {
         // Test 9: Notifiche Rigenerazione DPF (multi-campione), Bus Lento (> 200 ms), Pagella Salute & Export AI `llms.txt`
         var dpfMon = DPFRegenMonitor()
         let baseDate = Date()
-        let r0 = dpfMon.update(values: ["ecm_rpm": 1800, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 310, "ecm_dpf_soot_grams": 22.0], at: baseDate)
+        let r0 = dpfMon.update(values: ["ecm_rpm": 1800, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 310, "ecm_dpf_total_regens": 10], at: baseDate)
         try check(!r0.snapshot.isRegenerating && r0.event == nil, "Idle iniziale senza notifica")
-        let r1a = dpfMon.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 45, "ecm_dpf_temp_up": 615, "ecm_fuel_after": 9.8, "ecm_dpf_soot_grams": 13.0], at: baseDate.addingTimeInterval(2))
+        let r1a = dpfMon.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 45, "ecm_dpf_temp_up": 615, "ecm_fuel_after": 9.8], at: baseDate.addingTimeInterval(2))
         try check(r1a.snapshot.phase == .possibleStart && r1a.event == nil, "Primo campione coerente entra in possibleStart")
-        let r1b = dpfMon.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 60, "ecm_dpf_temp_up": 618, "ecm_fuel_after": 9.2, "ecm_dpf_soot_grams": 11.0], at: baseDate.addingTimeInterval(4))
+        let r1b = dpfMon.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 60, "ecm_dpf_temp_up": 618, "ecm_fuel_after": 9.2], at: baseDate.addingTimeInterval(4))
         try check(r1b.snapshot.isRegenerating && r1b.event?.kind == .active, "Secondo campione coerente conferma avvio .active")
-        let r2 = dpfMon.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 92, "ecm_dpf_temp_up": 625, "ecm_fuel_after": 8.0, "ecm_dpf_soot_grams": 5.0], at: baseDate.addingTimeInterval(6))
+        let r2 = dpfMon.update(values: ["ecm_rpm": 2000, "ecm_dpf_regen_progress": 92, "ecm_dpf_temp_up": 625, "ecm_fuel_after": 8.0], at: baseDate.addingTimeInterval(6))
         try check(r2.snapshot.isRegenerating && r2.event == nil, "Nessuna notifica duplicata durante la stessa rigenerazione")
-        let r3a = dpfMon.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 410, "ecm_dpf_soot_grams": 4.1, "ecm_dpf_clogging_pct": 18.0], at: baseDate.addingTimeInterval(8))
+        let r3a = dpfMon.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 410, "ecm_dpf_total_regens": 11], at: baseDate.addingTimeInterval(8))
         try check(r3a.event == nil, "Isteresi completamento a motore acceso richiede 2 letture concordanti")
-        let r3b = dpfMon.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 380, "ecm_dpf_soot_grams": 4.1, "ecm_dpf_clogging_pct": 18.0], at: baseDate.addingTimeInterval(10))
-        try check(!r3b.snapshot.isRegenerating && r3b.event?.kind == .completed, "Completamento regolare dopo picco >=82% e residuo ~4.1g")
+        let r3b = dpfMon.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 380, "ecm_dpf_total_regens": 11], at: baseDate.addingTimeInterval(10))
+        try check(!r3b.snapshot.isRegenerating && r3b.event?.kind == .completed, "Completamento confermato dal contatore 2218A4")
         let coolWarn = ThermalShutdownAdvisor.evaluate(values: ["ecm_dpf_temp_up": 380, "ecm_egt_turbo_in": 350], isRegenerating: false)
         try check(!coolWarn.safeToShutdown, "Advisor cooldown deve segnalare EGT > 330 C")
 
@@ -336,12 +337,12 @@ struct StelvioDiagCLI {
 
         // Verifica HealthScorecard + LLMDiagnosticExporter (`llms.txt` + JSON) con oscuramento VIN
         let health = VehicleHealthEvaluator.evaluate(
-            latestValues: ["ecm_voltage_internal": 12.1, "bcm_voltage_ibs": 12.8, "ecm_dpf_soot_grams": 10.0, "ecm_dpf_clogging_pct": 98.0],
-            koeoValues: ["ecm_dpf_diff_pressure": 13.0],
+            latestValues: ["ecm_voltage_internal": 12.1, "bcm_voltage_ibs": 12.8, "ecm_dpf_clogging_pct": 98.0],
             dtcs: [DTCRecord(code: "P244B", titleIt: "DPF", descriptionIt: "", ecu: "ECM", serviceOrigin: "UDS", statusByteHex: "2F", flags: DTCStatusFlags(statusByte: 0x2F), severity: "alta")],
             ecuStates: []
         )
-        try check(health.overallScore < 85 && health.subsystems.count >= 2, "Health scorecard deve penalizzare caduta tensione IBS->ECM e P244B")
+        try check(health.overallScore < 85 && health.subsystems.first { $0.id == "health_battery" }?.scoreImpact == 0,
+                  "La pagella deve penalizzare P244B e omettere la caduta IBS→ECM senza campioni sincroni")
         let aiSession = RecordedSession(titleIt: "Test AI LLMs", isExampleReplay: true, vehicleModel: "Stelvio 2.2", variantId: "stelvio-949-22jtdm-210-e6b-g142", vin: "ZARFAHBN0J7000000", adapterName: "KONNWEI", ecuIdentities: [], dtcs: [], samples: optSamples, imaRecords: imaCodes, flightRecorder: flightRec, regenEventsLog: ["Avvio 45%"], healthReport: health)
         let llmsMd = LLMDiagnosticExporter.exportLLMsContextMarkdown(session: aiSession, parametersById: byId, busTiming: slowTiming, healthReport: health, redactPersonalData: true)
         let aiJson = LLMDiagnosticExporter.exportStructuredAIJSON(session: aiSession, parametersById: byId, busTiming: slowTiming, healthReport: health, redactPersonalData: true)
@@ -367,7 +368,7 @@ struct StelvioDiagCLI {
         let indRes = discMon.handleConnectionInterruption(reasonIt: "Disconnessione test", at: baseDate.addingTimeInterval(4))
         try check(indRes.snapshot.statusHeadlineIt == "Esito indeterminato" && indRes.event?.kind == .indeterminate, "Criterio 4: disconnessione in rigenerazione attiva -> Esito indeterminato")
 
-        let partialScore = VehicleHealthEvaluator.evaluate(latestValues: ["ecm_dpf_soot_grams": 33.8, "ecm_dpf_clogging_pct": 93.7], koeoValues: [:], dtcs: [], ecuStates: [])
+        let partialScore = VehicleHealthEvaluator.evaluate(latestValues: [DPFDiagnosticSignals.payload18AA: 338, "ecm_dpf_clogging_pct": 93.7], koeoValues: [:], dtcs: [], ecuStates: [])
         let dpfItem = partialScore.subsystems.first { $0.id == "health_dpf" }
         try check(dpfItem?.summaryIt == "DPF — dati parziali. Pressione differenziale assente" && dpfItem?.status == .partialData, "Criterio 5: pagella DPF dati parziali")
         print("  [PASS] 10. Criteri di accettazione (0.52% non confermata, DID inatteso 223835/6218A5, 0 mbar vs timeout vs scaduto, disconnessione -> indeterminato, pagella DPF dati parziali)")
@@ -435,7 +436,8 @@ struct StelvioDiagCLI {
         }
         let valReplay = CSVLogReplayer.replayRecordedValuesFromCSV(text)
         print("  Replay colonna 'value' (con 0.5158% a <=122.46°C): stato='\(valReplay.finalSnapshot.statusHeadlineIt)', allarmeInterruzione=\(valReplay.finalSnapshot.interruptedAlertActive), eventi=\(valReplay.events.count)")
-        try check(valReplay.finalSnapshot.statusHeadlineIt == "Rigenerazione non confermata" && !valReplay.finalSnapshot.interruptedAlertActive && valReplay.events.isEmpty, "Replay valori CSV con 0.52% deve mostrare Rigenerazione non confermata senza avvisi interruzione")
+        try check(!valReplay.finalSnapshot.isRegenerating && !valReplay.finalSnapshot.interruptedAlertActive && valReplay.events.isEmpty,
+                  "Il progresso isolato a bassa temperatura non conferma una rigenerazione")
     }
 
     private static func check(_ condition: Bool, _ message: String) throws {

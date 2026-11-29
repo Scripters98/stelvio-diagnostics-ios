@@ -3,6 +3,8 @@ import Foundation
 public enum PairedSignalStatus: String, Codable, Sendable, Equatable {
     case aligned = "Coppia sincrona valida"
     case excessiveSkew = "Scarto temporale eccessivo"
+    case staleSamples = "Campioni scaduti"
+    case unverifiedEngine = "Stato motore non verificato"
     case missingTarget = "Obiettivo assente"
     case missingMeasured = "Misurato assente"
     case missingBoth = "Dati coppia assenti"
@@ -23,6 +25,17 @@ public struct PairedSignalComparison: Codable, Sendable, Equatable, Identifiable
     public let deviationMeasuredMinusTarget: Double?
     public let status: PairedSignalStatus
     public let summaryIt: String
+    public let context: DiagnosticComparisonContext?
+
+    public var verifiedDeviation: Double? {
+        guard status == .aligned, let context, context.engine.state != .unverified else { return nil }
+        return deviationMeasuredMinusTarget
+    }
+
+    public var summaryWithContextIt: String {
+        context.map { summaryIt + " · " + $0.summaryIt }
+            ?? "Confronto storico privo di provenienza temporale verificabile"
+    }
 
     public init(
         id: String,
@@ -36,7 +49,8 @@ public struct PairedSignalComparison: Codable, Sendable, Equatable, Identifiable
         maxAllowedSkewSec: Double,
         deviationMeasuredMinusTarget: Double?,
         status: PairedSignalStatus,
-        summaryIt: String
+        summaryIt: String,
+        context: DiagnosticComparisonContext? = nil
     ) {
         self.id = id
         self.titleIt = titleIt
@@ -50,6 +64,7 @@ public struct PairedSignalComparison: Codable, Sendable, Equatable, Identifiable
         self.deviationMeasuredMinusTarget = deviationMeasuredMinusTarget
         self.status = status
         self.summaryIt = summaryIt
+        self.context = context
     }
 }
 
@@ -67,7 +82,8 @@ public enum PairedSignalEvaluator {
         PairSpec(id: "rail_pressure", titleIt: "Pressione Rail Gasolio (Obiettivo vs Misurato)", unit: "bar", targetId: "ecm_rail_target", measuredId: "ecm_rail_measured"),
         PairSpec(id: "maf_air", titleIt: "Massa Aria MAF (Obiettivo vs Misurato)", unit: "mg/ciclo", targetId: "ecm_maf_target", measuredId: "ecm_maf_measured"),
         PairSpec(id: "vgt_pos", titleIt: "Geometria Variabile VGT (Obiettivo vs Misurato)", unit: "%", targetId: "ecm_vgt_target", measuredId: "ecm_vgt_measured"),
-        PairSpec(id: "egr_pos", titleIt: "Valvola EGR (Obiettivo vs Misurato)", unit: "%", targetId: "ecm_egr_target", measuredId: "ecm_egr_measured")
+        PairSpec(id: "egr_pos", titleIt: "Valvola EGR (Obiettivo vs Misurato)", unit: "%", targetId: "ecm_egr_target", measuredId: "ecm_egr_measured"),
+        PairSpec(id: "ibs_ecm_voltage", titleIt: "Tensione IBS → ECM", unit: "V", targetId: "bcm_voltage_ibs", measuredId: "ecm_voltage_internal")
     ]
 
     /// Riordina la lista dei parametri da interrogare in modo che ogni coppia (Obiettivo, Misurato) selezionata venga letta immediatamente in successione.
@@ -96,107 +112,61 @@ public enum PairedSignalEvaluator {
     public static func evaluatePair(
         spec: PairSpec,
         samplesByParamId: [String: SamplePoint],
-        maxAllowedSkewSec: Double = 1.2
+        maxAllowedSkewSec: Double = DiagnosticComparisonContext.maximumSkewSeconds,
+        at date: Date? = nil
     ) -> PairedSignalComparison {
-        let tSample = samplesByParamId[spec.targetId]
-        let mSample = samplesByParamId[spec.measuredId]
-        let tVal = tSample?.value
-        let mVal = mSample?.value
-
-        guard tVal != nil || mVal != nil else {
-            return PairedSignalComparison(
-                id: spec.id,
-                titleIt: spec.titleIt,
-                unit: spec.unit,
-                targetParameterId: spec.targetId,
-                measuredParameterId: spec.measuredId,
-                targetValue: nil,
-                measuredValue: nil,
-                skewMs: nil,
-                maxAllowedSkewSec: maxAllowedSkewSec,
-                deviationMeasuredMinusTarget: nil,
-                status: .missingBoth,
-                summaryIt: "Obiettivo e misurato assenti"
-            )
+        let target = samplesByParamId[spec.targetId]
+        let measured = samplesByParamId[spec.measuredId]
+        let inputs = [target, measured].compactMap { $0 }
+        let evaluatedAt = date ?? samplesByParamId.values.map(\.timestamp).max() ?? Date()
+        let context = DiagnosticComparisonContext(
+            samples: inputs, rpmSamples: DiagnosticComparisonContext.rpmSamples(in: samplesByParamId),
+            evaluatedAt: evaluatedAt, maximumSkew: maxAllowedSkewSec
+        )
+        let targetValue = target?.usableDiagnosticValue
+        let measuredValue = measured?.usableDiagnosticValue
+        let skew = target.flatMap { t in measured.map { abs($0.timestamp.timeIntervalSince(t.timestamp)) } }
+        let status: PairedSignalStatus
+        let difference: Double?
+        if let targetValue, let measuredValue, let skew {
+            if skew > maxAllowedSkewSec {
+                status = .excessiveSkew
+                difference = nil
+            } else if inputs.contains(where: { !DiagnosticComparisonContext.isRecent($0, at: evaluatedAt) }) {
+                status = .staleSamples
+                difference = nil
+            } else if context.engine.state == .unverified {
+                status = .unverifiedEngine
+                difference = nil
+            } else {
+                status = .aligned
+                difference = measuredValue - targetValue
+            }
+        } else {
+            status = targetValue == nil ? (measuredValue == nil ? .missingBoth : .missingTarget) : .missingMeasured
+            difference = nil
         }
-        guard let targetVal = tVal, let tPoint = tSample else {
-            return PairedSignalComparison(
-                id: spec.id,
-                titleIt: spec.titleIt,
-                unit: spec.unit,
-                targetParameterId: spec.targetId,
-                measuredParameterId: spec.measuredId,
-                targetValue: nil,
-                measuredValue: mVal,
-                skewMs: nil,
-                maxAllowedSkewSec: maxAllowedSkewSec,
-                deviationMeasuredMinusTarget: nil,
-                status: .missingTarget,
-                summaryIt: "Scostamento non calcolabile: obiettivo assente"
-            )
-        }
-        guard let measVal = mVal, let mPoint = mSample else {
-            return PairedSignalComparison(
-                id: spec.id,
-                titleIt: spec.titleIt,
-                unit: spec.unit,
-                targetParameterId: spec.targetId,
-                measuredParameterId: spec.measuredId,
-                targetValue: targetVal,
-                measuredValue: nil,
-                skewMs: nil,
-                maxAllowedSkewSec: maxAllowedSkewSec,
-                deviationMeasuredMinusTarget: nil,
-                status: .missingMeasured,
-                summaryIt: "Scostamento non calcolabile: valore misurato assente"
-            )
-        }
-
-        let skewSec = abs(mPoint.timestamp.timeIntervalSince(tPoint.timestamp))
-        let skewMs = skewSec * 1000.0
-        if skewSec > maxAllowedSkewSec {
-            return PairedSignalComparison(
-                id: spec.id,
-                titleIt: spec.titleIt,
-                unit: spec.unit,
-                targetParameterId: spec.targetId,
-                measuredParameterId: spec.measuredId,
-                targetValue: targetVal,
-                measuredValue: measVal,
-                skewMs: skewMs,
-                maxAllowedSkewSec: maxAllowedSkewSec,
-                deviationMeasuredMinusTarget: nil,
-                status: .excessiveSkew,
-                summaryIt: String(format: "Campioni troppo distanti nel tempo (Δt %.2f s > %.1f s): scostamento omesso", skewSec, maxAllowedSkewSec)
-            )
-        }
-
-        let dev = measVal - targetVal
+        let summary = difference.map {
+            String(format: "%.2f → %.2f %@ · Scarto %+.2f %@ (Δt %.0f ms)", targetValue ?? 0, measuredValue ?? 0, spec.unit, $0, spec.unit, (skew ?? 0) * 1000)
+        } ?? status.rawValue + " · Scostamento omesso"
         return PairedSignalComparison(
-            id: spec.id,
-            titleIt: spec.titleIt,
-            unit: spec.unit,
-            targetParameterId: spec.targetId,
-            measuredParameterId: spec.measuredId,
-            targetValue: targetVal,
-            measuredValue: measVal,
-            skewMs: skewMs,
-            maxAllowedSkewSec: maxAllowedSkewSec,
-            deviationMeasuredMinusTarget: dev,
-            status: .aligned,
-            summaryIt: String(format: "Obiet %.1f vs Mis %.1f %@ → Scarto %+.1f %@ (Δt %.0f ms)", targetVal, measVal, spec.unit, dev, spec.unit, skewMs)
+            id: spec.id, titleIt: spec.titleIt, unit: spec.unit,
+            targetParameterId: spec.targetId, measuredParameterId: spec.measuredId,
+            targetValue: targetValue, measuredValue: measuredValue, skewMs: skew.map { $0 * 1000 },
+            maxAllowedSkewSec: maxAllowedSkewSec, deviationMeasuredMinusTarget: difference,
+            status: status, summaryIt: summary, context: context
         )
     }
 
     public static func evaluateAll(
         samplesByParamId: [String: SamplePoint],
-        maxAllowedSkewSec: Double = 1.2
+        maxAllowedSkewSec: Double = DiagnosticComparisonContext.maximumSkewSeconds,
+        at date: Date? = nil
     ) -> [PairedSignalComparison] {
-        standardPairs.compactMap { spec in
-            if samplesByParamId[spec.targetId] == nil && samplesByParamId[spec.measuredId] == nil {
-                return nil
-            }
-            return evaluatePair(spec: spec, samplesByParamId: samplesByParamId, maxAllowedSkewSec: maxAllowedSkewSec)
+        let evaluatedAt = date ?? samplesByParamId.values.map(\.timestamp).max() ?? Date()
+        return standardPairs.compactMap { spec in
+            guard samplesByParamId[spec.targetId] != nil || samplesByParamId[spec.measuredId] != nil else { return nil }
+            return evaluatePair(spec: spec, samplesByParamId: samplesByParamId, maxAllowedSkewSec: maxAllowedSkewSec, at: evaluatedAt)
         }
     }
 }

@@ -108,7 +108,7 @@
         "Tubo valle sensore ΔP ostruito o piegato"
       ],
       "requiredChecksIt": [
-        "Verificare 223806 (km da sostituzione DPF) vs percorrenza reale, ΔP a KOEO e a caldo, e grammi stimati 2218AA"
+        "Verificare 223806 (km da sostituzione DPF) vs percorrenza reale, ΔP a KOEO e a caldo, e una lettura separata della fuliggine residua"
       ]
     },
     {
@@ -124,7 +124,7 @@
       ],
       "requiredChecksIt": [
         "Verificare livello olio motore sull'astina prima di forzare qualsiasi rigenerazione",
-        "Controllare 2218E4, 2218AA, 2218E2, 221003 (temperatura acqua)"
+        "Controllare 2218E4, 2218E2, 221003 (temperatura acqua)"
       ]
     },
     {

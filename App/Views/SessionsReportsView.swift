@@ -1,8 +1,12 @@
 import SwiftUI
 import StelvioDiagCore
+import UIKit
 
 struct SessionsReportsView: View {
     @ObservedObject var viewModel: AppViewModel
+    @State private var exportInProgress = false
+    @State private var exportError: String?
+    @State private var shareFiles: SessionShareFiles?
 
     var body: some View {
         List {
@@ -32,15 +36,19 @@ struct SessionsReportsView: View {
                                 .font(.caption2.monospaced())
                                 .foregroundStyle(.secondary)
 
-                            ShareLink(items: viewModel.exportURLs(for: session)) {
+                            Button { prepareExport(session, ai: false) } label: {
                                 Label("Esporta report e CSV", systemImage: "square.and.arrow.up")
                             }
                             .font(.caption.bold())
+                            .buttonStyle(.borderless)
+                            .disabled(exportInProgress)
 
-                            ShareLink(items: viewModel.exportAIURLs(for: session)) {
+                            Button { prepareExport(session, ai: true) } label: {
                                 Label("Esporta testo e JSON", systemImage: "brain.head.profile")
                             }
                             .font(.caption.bold())
+                            .buttonStyle(.borderless)
+                            .disabled(exportInProgress)
 
                             Button {
                                 viewModel.copySessionLLMsToClipboard(session)
@@ -54,6 +62,8 @@ struct SessionsReportsView: View {
                 }
             }
             Section("Esportazione") {
+                if exportInProgress { ProgressView("Preparazione file…") }
+                if let exportError { Text(exportError).font(.caption).foregroundStyle(.red) }
                 Toggle("Oscura identificativi personali (VIN / ID adattatore)", isOn: $viewModel.redactExports)
 
                 Button {
@@ -72,5 +82,36 @@ struct SessionsReportsView: View {
             }
         }
         .navigationTitle("Sessioni")
+        .sheet(item: $shareFiles) { files in
+            SessionActivitySheet(urls: files.urls)
+        }
     }
+
+    private func prepareExport(_ session: RecordedSession, ai: Bool) {
+        exportInProgress = true
+        exportError = nil
+        Task {
+            defer { exportInProgress = false }
+            do {
+                shareFiles = SessionShareFiles(urls: try await viewModel.exportURLs(for: session, ai: ai))
+            } catch {
+                exportError = "Esportazione non riuscita. " + error.localizedDescription
+            }
+        }
+    }
+}
+
+private struct SessionShareFiles: Identifiable {
+    let id = UUID()
+    let urls: [URL]
+}
+
+private struct SessionActivitySheet: UIViewControllerRepresentable {
+    let urls: [URL]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: urls, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

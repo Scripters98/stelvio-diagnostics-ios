@@ -22,6 +22,9 @@ struct SymptomAssistantView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(viewModel.dpfRegenSnapshot.statusHeadlineIt).font(.subheadline.bold())
                         Text(viewModel.dpfRegenSnapshot.triggerReasonIt).font(.caption2).foregroundStyle(.secondary)
+                        if let capture = viewModel.postRegenCapture {
+                            Text(capture.summaryIt).font(.caption2.monospacedDigit())
+                        }
                         Text(viewModel.thermalCooldown.headlineIt).font(.caption2).foregroundStyle(.secondary)
                     }
                 }

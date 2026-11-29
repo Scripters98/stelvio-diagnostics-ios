@@ -30,20 +30,26 @@ Documento di sintesi ingegneristica basato sull'analisi incrociata dei repositor
 ## 3. Scoperte Tecniche Implementate nel Programma
 
 ### 3.1 Pressione e Temperatura Olio sul 2.2 JTDm (`0x4B2`) e Stato Nativo DPF/NSC (`0x5AE`)
-Sulla Bosch EDC17C69 diesel, i DID UDS benzina `22130A` (pressione olio) e `221302` (temperatura olio) rispondono `7F 22 31`. Tuttavia, sulla stessa rete **C1-CAN (pin 6/14, 500 kbps)** la centralina motore trasmette ciclicamente frame **CAN standard a 11 bit** leggibili in ascolto passivo (`ATSP6` + `ATCRA`):
+Il 2.2 JTDm ha un sensore di pressione e temperatura dopo lo scambiatore acqua/olio. Sul binario `10SW043727` il record del frame `0x4B2` è a offset `0x219244`. La tabella dei segnali include la sorgente pressione RAM `0xB0001522` nella voce `0x21AF74`. La catena da `0x3AD7AC` elabora l’ingresso del sensore e la routine da `0x3ADA94` può selezionare valori sostitutivi. `22194D` e `22194F` espongono lo stato pressione e il comando pompa. Le letture UDS benzina `22130A` e `221302` sono assenti dal catalogo DID del G142. [Stellantis, gestione lubrificazione, pp. 80–89](https://elearnediting.stellantis.com/eLearnSections/ContentPdf.aspx?Pdfid=952000120#page=88)
+
+La centralina trasmette frame CAN standard a 11 bit sulla rete **C1-CAN (500 kbps)**. L’app li acquisisce dalla presa OBD quando l’adattatore vede il broadcast.
 - **`0x4B2` (Lubrificazione motore):**
   - `Pressione olio (bar) = (((Byte0 & 0x01) << 7) | ((Byte1 >> 1) & 0x7F)) * 0.1`
   - `Temperatura olio (°C) = (((Byte2 & 0x3F) << 2) | ((Byte3 >> 6) & 0x03)) - 40`
-  - `Spia minima pressione olio = (Byte0 & 0x02) != 0`, `Livello troppo alto = (Byte0 & 0x04) != 0`
-- **`0x5AE` (Stato rigenerazione ECM verso IPC, 1 Hz) & DID candidato `2218E5`:**
+  - `Livello minimo olio = (Byte0 & 0x02) != 0`, `Livello troppo alto = (Byte0 & 0x04) != 0`
+  - Esempio con byte iniziali `06 32`. Il codice pressione è 25, quindi il valore trasmesso è 2,5 bar. I bit di livello restano separati. [dixtone, decodifica pressione](https://github.com/dixtone/GiuliaAndStelvioDPFMonitor/blob/2214237a03719d8721851451f9f43841db5aebea/src/myApplication.cpp#L514-L521) · [BACCAble, mappa del frame](https://github.com/gaucho1978/BACCAble/blob/495d72a6e00bc57eb1a6eeebb835b53f158a4cf6/firmware/ledsStripController/Core/Src/processingStandardMessage.c#L543-L558)
+- **`0x5AE` (Stato rigenerazione ECM verso IPC, 1 Hz)**
   - `DPF sporco = (Byte4 & 0x04) != 0`
-  - `Modalità rigenerazione = (Byte5 >> 2) & 0x07` (stessa codifica `0..7` del DID `2218E5`):
+  - `Modalità rigenerazione = (Byte5 >> 2) & 0x07`
     - `0`: Nessuna rigenerazione attiva
     - `1`: `DPF LO` (rigenerazione DPF bassa intensità)
     - `2`: `DPF HI` (rigenerazione DPF ordinaria alta temperatura)
     - `3`: `NSC De-NOx` (spurgo ossidi d'azoto catalizzatore **NSC Euro 6b**)
     - `4`: `NSC De-SOx` (desolfatazione termica catalizzatore **NSC Euro 6b**)
     - `5`: `SCR HeatUp` (riscaldamento SCR su Euro 6d)
+- **DID `2218E5`**. Nel firmware 10SW043727 il valore è `RAM[0xB0003989] & 0x7F`. La corrispondenza con gli stati CAN `0x5AE` richiede una cattura simultanea.
+
+In **Misure → Leggi pressione olio** l’app apre finestre passive da circa un secondo, ripristina UDS e legge `010C` per presentare i giri vicini nel tempo. Il timestamp indica la fine della finestra di ascolto. La registrazione conserva pressione, grezzo e contesto motore. Un frame mancante ha valore assente. Uno zero ricevuto a motore acceso va verificato al manometro. La community ha riportato sul MY2023 un caso di zero sul monitor con pressione visualizzata dal quadro. La causa resta aperta. [BACCAble, issue 41](https://github.com/gaucho1978/BACCAble/issues/41)
 
 ### 3.2 Filtro Stato DTC `$19 02` su Body Computer (`18DA40F1`) e Gestione `NRC 0x78`
 - **Prevenzione flood 539 byte sul BCM:** interrogando `18DA40F1` con `19 02 FF` o `19 02 AF`, il Body Computer Marelli 949 restituisce fino a **134 record (539 byte)** di cui oltre 130 con solo bit `0x40`/`0x50` (`testNotCompleted`), saturando il buffer seriale degli adattatori ELM327 BLE. Il driver ora interroga con maschera **`19 02 0D`** (`testFailed | pendingDTC | confirmedDTC`) e `DTCDecoder` scarta qualunque record privo di bit di guasto reali (`(status & 0x2F) == 0`), conservando inoltre il **Failure Type Byte** ISO 14229 (es. `P244B-00`, `B10AA-4A`).

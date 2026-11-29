@@ -228,12 +228,20 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
 
             let timeoutItem = DispatchWorkItem { [weak self] in
                 guard let self, let pending = self.activeCommandContinuation else { return }
+                let response = self.responseBuffer
                 self.activeCommandContinuation = nil
                 self.responseBuffer = ""
+                self.commandTimeoutWorkItem = nil
                 self.isCommandInFlight = false
-                // Margine extra post-timeout per scartare eventuali frame ritardati prima del comando successivo
-                self.lastCommandCompletionTime = Date().addingTimeInterval(0.045)
-                pending.resume(throwing: TransportError.timeout(command: next.command, timeoutSec: next.timeoutSec))
+                if next.command.uppercased() == "ATMA" {
+                    // ATMA resta in ascolto finché il driver invia il carattere di arresto.
+                    self.lastCommandCompletionTime = Date()
+                    pending.resume(returning: response)
+                } else {
+                    // Margine post-timeout per scartare eventuali frame ritardati.
+                    self.lastCommandCompletionTime = Date().addingTimeInterval(0.045)
+                    pending.resume(throwing: TransportError.timeout(command: next.command, timeoutSec: next.timeoutSec))
+                }
                 self.pumpNextCommandIfIdle()
             }
             self.commandTimeoutWorkItem = timeoutItem

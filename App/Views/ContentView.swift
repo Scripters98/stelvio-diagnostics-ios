@@ -27,7 +27,7 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(String(format: "RIGENERAZIONE DPF IN CORSO · %.0f%%", viewModel.dpfRegenSnapshot.progressPct))
                             .font(.caption.bold())
-                        Text("T.DPF: \(viewModel.dpfRegenSnapshot.dpfTempUpC.map { String(format: "%.0f°C", $0) } ?? "-") · Fuliggine: \(viewModel.dpfRegenSnapshot.sootGrams.map { String(format: "%.1fg", $0) } ?? "-") · Evitare spegnimento")
+                        Text("T.DPF: \(viewModel.dpfRegenSnapshot.dpfTempUpC.map { String(format: "%.0f°C", $0) } ?? "-") · Evitare spegnimento")
                             .font(.caption2)
                     }
                     Spacer()

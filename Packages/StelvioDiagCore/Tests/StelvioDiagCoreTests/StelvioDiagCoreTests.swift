@@ -10,10 +10,14 @@ final class StelvioDiagCoreTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(bundle.candidateOrNonApplicableParameters.count, 2)
         XCTAssertFalse(bundle.replaySessions.isEmpty)
 
-        // Ogni segnale verificato deve avere provenienza documentata e unità
+        // I payload e i codici grezzi sono privi di unità fisica.
         for p in bundle.verifiedParameters {
             XCTAssertFalse(p.sourceReference.sourceName.isEmpty)
-            XCTAssertFalse(p.unit.isEmpty)
+            if p.signalKind == .rawDiagnostic || p.id == DPFDiagnosticSignals.udsStatus18E5 {
+                XCTAssertTrue(p.unit.isEmpty)
+            } else {
+                XCTAssertFalse(p.unit.isEmpty)
+            }
         }
         // I segnali di tensione devono dichiarare esplicitamente l'origine
         let voltageParams = bundle.verifiedParameters.filter { $0.unit == "V" }
@@ -111,7 +115,7 @@ final class StelvioDiagCoreTests: XCTestCase {
             symptomFocus: "dpf_fast_rise_50km"
         )
         XCTAssertEqual(analysis.first?.verdict, .multipleCompatibleHypotheses)
-        XCTAssertTrue(analysis.first?.observations.contains { $0.labelIt.contains("KOEO") } ?? false)
+        XCTAssertFalse(analysis.first?.observations.contains { $0.labelIt.contains("KOEO") } ?? true)
 
         let session = RecordedSession(
             titleIt: dpfTemplate.titleIt,
@@ -156,7 +160,7 @@ final class StelvioDiagCoreTests: XCTestCase {
         let driver = ELM327SessionDriver(transport: transport)
         _ = try await driver.initializeELM()
 
-        let params = [byId["ecm_dpf_soot_grams"]!, byId["cand_ecm_oil_temp_gme"]!, byId["ecm_rail_measured"]!]
+        let params = [byId[DPFDiagnosticSignals.payload18AA]!, byId["cand_ecm_oil_temp_gme"]!, byId["ecm_rail_measured"]!]
         let samples = await driver.pollParameters(params, sessionStart: Date())
         XCTAssertEqual(samples.count, 3)
 
@@ -295,11 +299,19 @@ final class StelvioDiagCoreTests: XCTestCase {
             }
         }
 
+        let timestamp = Date()
+        let readings = Dictionary(uniqueKeysWithValues: decodedValues.map { id, value in
+            (id, SamplePoint(parameterId: id, timestamp: timestamp, elapsedSec: 0, value: value,
+                             rawHex: "", latencyMs: 0, freshness: .fresh, attemptStatus: .valid))
+        })
         let analyses = SymptomDiagnosticEngine.analyze(
             variantId: boostSession.vehicleProfile.variantId,
             dtcs: [DTCRecord(code: "P0299", titleIt: "Underboost", descriptionIt: "", ecu: "ECM", serviceOrigin: "UDS", statusByteHex: "2F", flags: DTCStatusFlags(statusByte: 0x2F), severity: "alta")],
             latestValues: decodedValues,
-            symptomFocus: "p0299_underboost"
+            pairedComparisons: PairedSignalEvaluator.evaluateAll(samplesByParamId: readings, at: timestamp),
+            symptomFocus: "p0299_underboost",
+            latestSamples: readings,
+            evaluatedAt: timestamp
         )
         XCTAssertEqual(analyses.first?.verdict, .multipleCompatibleHypotheses)
         let boostObs = try XCTUnwrap(analyses.first?.observations.first)
@@ -397,8 +409,8 @@ final class StelvioDiagCoreTests: XCTestCase {
         // 1. Frame-Count Hint `' 1'` su single-frame vs assente su multi-frame
         XCTAssertTrue(byId["ecm_rpm"]?.isSingleFrameISOTP == true)
         XCTAssertEqual(byId["ecm_rpm"]?.optimizedELMCommand, "221000 1")
-        XCTAssertFalse(byId["ecm_dpf_soot_grams"]?.isSingleFrameISOTP ?? true)
-        XCTAssertEqual(byId["ecm_dpf_soot_grams"]?.optimizedELMCommand, "2218AA")
+        XCTAssertFalse(byId[DPFDiagnosticSignals.payload18AA]?.isSingleFrameISOTP ?? true)
+        XCTAssertEqual(byId[DPFDiagnosticSignals.payload18AA]?.optimizedELMCommand, "2218AA")
 
         // 2. Deduplicazione CAN (221005 1 sola volta per 4 segnali IBS; 2240B1 1 sola volta per Press+Temp TPMS) + Calcolati
         let template = bundle.replaySessions[0]
@@ -486,7 +498,7 @@ final class StelvioDiagCoreTests: XCTestCase {
         // 1. Transizioni DPFRegenMonitor multi-campione (nessuna notifica duplicata) + Cooldown
         var monitor = DPFRegenMonitor()
         let t0 = Date()
-        let s0 = monitor.update(values: ["ecm_rpm": 1700, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 310], at: t0)
+        let s0 = monitor.update(values: ["ecm_rpm": 1700, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 310, "ecm_dpf_total_regens": 10], at: t0)
         XCTAssertFalse(s0.snapshot.isRegenerating)
         XCTAssertNil(s0.event)
 
@@ -505,8 +517,8 @@ final class StelvioDiagCoreTests: XCTestCase {
         XCTAssertTrue(s2.snapshot.isRegenerating)
         XCTAssertNil(s2.event)
 
-        _ = monitor.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 390, "ecm_dpf_soot_grams": 4.1, "ecm_dpf_clogging_pct": 18], at: t0.addingTimeInterval(8))
-        let s4 = monitor.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 360, "ecm_dpf_soot_grams": 4.1, "ecm_dpf_clogging_pct": 18], at: t0.addingTimeInterval(10))
+        _ = monitor.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 390, "ecm_dpf_total_regens": 11], at: t0.addingTimeInterval(8))
+        let s4 = monitor.update(values: ["ecm_rpm": 850, "ecm_dpf_regen_progress": 0, "ecm_dpf_temp_up": 360, "ecm_dpf_total_regens": 11], at: t0.addingTimeInterval(10))
         XCTAssertFalse(s4.snapshot.isRegenerating)
         XCTAssertEqual(s4.event?.kind, .completed)
 
@@ -524,7 +536,7 @@ final class StelvioDiagCoreTests: XCTestCase {
 
         // 3. Export AI llms.txt & JSON oscurati
         let health = VehicleHealthEvaluator.evaluate(latestValues: ["ecm_voltage_internal": 12.1, "bcm_voltage_ibs": 12.8], koeoValues: ["ecm_dpf_diff_pressure": 13.0], dtcs: [], ecuStates: [])
-        XCTAssertLessThan(health.overallScore, 85)
+        XCTAssertEqual(health.subsystems.first { $0.id == "health_battery" }?.scoreImpact, 0)
         let sess = RecordedSession(titleIt: "XCTest AI", isExampleReplay: true, vehicleModel: "Stelvio", variantId: "stelvio-949-22jtdm-210-e6b-g142", vin: "ZARFAHBN0J7000000", adapterName: "KONNWEI", ecuIdentities: [], dtcs: [], samples: slowSamples, healthReport: health)
         let md = LLMDiagnosticExporter.exportLLMsContextMarkdown(session: sess, parametersById: byId, busTiming: timing, healthReport: health, redactPersonalData: true)
         XCTAssertTrue(md.contains("llms.txt") && md.contains("ZARFAH***********"))
@@ -541,7 +553,7 @@ final class StelvioDiagCoreTests: XCTestCase {
         _ = try await unconfTransport.connect(adapterId: "UNCONF-052")
         let unconfDriver = ELM327SessionDriver(transport: unconfTransport)
         _ = try await unconfDriver.initializeELM()
-        let dpfDefs = ["ecm_rpm", "ecm_dpf_diff_pressure", "ecm_dpf_regen_progress", "ecm_dpf_temp_up", "ecm_dpf_temp_down", "ecm_fuel_after", "ecm_dpf_soot_grams", "ecm_dpf_clogging_pct"].compactMap { byId[$0] }
+        let dpfDefs = ["ecm_rpm", "ecm_dpf_diff_pressure", "ecm_dpf_regen_progress", "ecm_dpf_temp_up", "ecm_dpf_temp_down", "ecm_fuel_after", DPFDiagnosticSignals.payload18AA, "ecm_dpf_clogging_pct"].compactMap { byId[$0] }
         var unconfMon = DPFRegenMonitor()
         var emittedEvents: [DPFRegenNotificationEvent] = []
         var latestVals: [String: Double] = [:]
@@ -574,7 +586,8 @@ final class StelvioDiagCoreTests: XCTestCase {
         ]
         let logReport = CSVLogReplayer.replayEntries(rawLogEntries, catalog: bundle)
         XCTAssertEqual(logReport.lastValidSamplesByParam["ecm_dpf_diff_pressure"]?.value ?? -999, 4.0, accuracy: 0.01)
-        XCTAssertEqual(logReport.lastValidSamplesByParam["ecm_dpf_soot_grams"]?.value ?? -999, 33.8, accuracy: 0.05)
+        XCTAssertEqual(logReport.lastValidSamplesByParam[DPFDiagnosticSignals.payload18AA]?.rawInteger, 338)
+        XCTAssertEqual(logReport.lastValidSamplesByParam[DPFDiagnosticSignals.payload18AA]?.rawHex, rawLogEntries[3].rawHex)
         XCTAssertNil(logReport.lastValidSamplesByParam["ecm_dpf_regen_progress"])
         XCTAssertNil(logReport.lastValidSamplesByParam["ecm_dpf_flow_res_regens"])
         XCTAssertEqual(logReport.lastValidSamplesByParam["ecm_dpf_interrupted_regens"]?.value ?? -999, 0.0, accuracy: 0.01)
@@ -661,7 +674,7 @@ final class StelvioDiagCoreTests: XCTestCase {
 
         // CRITERIO 5 / REQ 5: Pagella con fuliggine e intasamento disponibili ma ΔP assente -> "DPF — dati parziali. Pressione differenziale assente"
         let partialHealth = VehicleHealthEvaluator.evaluate(
-            latestValues: ["ecm_dpf_soot_grams": 33.8, "ecm_dpf_clogging_pct": 93.7],
+            latestValues: [DPFDiagnosticSignals.payload18AA: 338, "ecm_dpf_clogging_pct": 93.7],
             koeoValues: [:],
             dtcs: [],
             ecuStates: []
@@ -672,6 +685,7 @@ final class StelvioDiagCoreTests: XCTestCase {
 
         // REQ 4: Coppie sincrone (vicine vs distanti nel tempo) e Zero KOEO guidato
         let pAligned = PairedSignalEvaluator.evaluateAll(samplesByParamId: [
+            "ecm_rpm": SamplePoint(parameterId: "ecm_rpm", timestamp: tZero, elapsedSec: 1.0, value: 1700, rawHex: "", latencyMs: 90, freshness: .fresh),
             "ecm_boost_target": SamplePoint(parameterId: "ecm_boost_target", timestamp: tZero, elapsedSec: 1.0, value: 1300, rawHex: "62 19 59 85 14", latencyMs: 90, freshness: .fresh),
             "ecm_boost_measured": SamplePoint(parameterId: "ecm_boost_measured", timestamp: tZero.addingTimeInterval(0.15), elapsedSec: 1.15, value: 1280, rawHex: "62 19 5A 85 00", latencyMs: 90, freshness: .fresh)
         ])
@@ -755,6 +769,20 @@ final class StelvioDiagCoreTests: XCTestCase {
         XCTAssertEqual(c1Snap.dpfRegenModeRaw, 0)
         let historyAfterBroadcast = await replay.sentCommandsHistory
         XCTAssertTrue(historyAfterBroadcast.suffix(4).contains("ATSP7"), "Il driver deve sempre ripristinare ATSP7 UDS 29-bit dopo ATMA 11-bit")
+        // Un ATMA reale può restituire frame prima del prompt, anche con spazi e DLC disattivati.
+        await replay.setFaultRules([.rawOverride(
+            prefix: "ATMA", rawText: "4B1 00 00 00 00 00 00 00 00\r4B2 8 28 38 1E 80 00 00 00 00\r5AE80000000004080000\r4B2 00 00"
+        )])
+        let streaming = await driver.readPassiveC1CANBroadcastSnapshot()
+        XCTAssertEqual(streaming.oilPressureBar ?? -1, 2.8, accuracy: 0.01)
+        XCTAssertEqual(streaming.dpfRegenModeRaw, 2)
+        XCTAssertEqual(streaming.dpfDirtyLampActive, true)
+        XCTAssertEqual(streaming.rawFrame05AEHex, "00 00 00 00 04 08 00 00")
+        await replay.setFaultRules([.rawOverride(prefix: "ATMA", rawText: "4B1 00 00 00 00 00 00 00 00\rUNABLE TO CONNECT")])
+        let unrelated = await driver.readPassiveC1CANBroadcastSnapshot()
+        XCTAssertNil(unrelated.oilPressureBar)
+        XCTAssertNil(unrelated.dpfRegenModeRaw)
+        await replay.setFaultRules([])
 
         // 5. Storico Service IPC (data BCD 222801) & Audit Sicurezza Chiavi RFHUB (220102, incluso alert >2 chiavi e modalità skip immobilizer)
         let frFull = await ECUDeepInspectionService.readFlightRecorder(driver: driver, includeRFHUBKeyAudit: true)

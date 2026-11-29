@@ -97,7 +97,7 @@ public actor AdaptationService {
                 "Sblocco SGW + specifica ODX Routine $31"
             ],
             finalVerificationIt: "Leggere DID 223806 (km sostituzione DPF = 0 km) e 2218E4 (stato iniziale); verificare dopo prova su strada ΔP coerente.",
-            recoveryProcedureIt: "In caso di esito incerto, leggere immediatamente DID 223806 e 2218AA per verificare se il contatore ceneri è stato azzerato prima di qualsiasi altro comando.",
+            recoveryProcedureIt: "In caso di esito incerto, leggere il DID 223806 per riscontro dopo la procedura prima di qualsiasi altro comando.",
             requiresEngineOff: true,
             minVoltageV: 12.2,
             hasVerifiedPublicODXCommand: false,
@@ -148,8 +148,8 @@ public actor AdaptationService {
                 "Temperatura refrigerante (221003) ≥ 75 °C e carburante > 1/4 serbatoio",
                 "Sblocco SGW + specifica ODX EDC17C69_949"
             ],
-            finalVerificationIt: "Monitorare avanzamento 22380B fino a 100%, EGT 2218DE ~600 °C e fine ciclo `2218AA` ~3.5–4.9 g; verificare assenza DTC.",
-            recoveryProcedureIt: "In caso di interruzione lasciare raffreddare il motore al minimo per 3–5 minuti (mai spegnere subito a 600 °C sul turbo), poi rileggere 2218AA/2218E4 e DTC.",
+            finalVerificationIt: "Verificare la fine del ciclo con i contatori 2218A4 e 2218A5 e controllare i DTC.",
+            recoveryProcedureIt: "In caso di interruzione lasciare raffreddare il motore al minimo per 3–5 minuti (mai spegnere subito a 600 °C sul turbo), poi rileggere l’intasamento 2218E4 e i DTC.",
             requiresEngineOff: false,
             minVoltageV: 12.5,
             hasVerifiedPublicODXCommand: false,

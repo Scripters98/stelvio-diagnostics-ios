@@ -1106,18 +1106,18 @@
       ],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
-      "independentPhysicalCheckIt": "Confrontare il valore grezzo (es. 0x8000 = 0 mbar, 0x8004 = +4 mbar) con Launch X431 a quadro acceso/motore spento (KOEO) e verificare con manometro differenziale esterno su tubicino monte/valle DPF.",
+      "independentPhysicalCheckIt": "Il firmware G142_V1 conferma la sorgente RAM 0xB0000C02 e due byte UDS. Per verificare offset e scala in mbar, confrontare la lettura grezza con un manometro differenziale a portata di scarico comparabile, incluso lo zero a motore spento.",
       "applicableVariants": [
         "stelvio-949-22jtdm-210-e6b-g141",
         "stelvio-949-22jtdm-210-e6b-g142"
       ],
       "sourceReference": {
-        "sourceName": "Tabella UDS $22 EDC17C69 (desc 0x00CF0002 len=2B) + Log reale Stelvio 949 (772B5C88)",
-        "sectionOrPage": "DID 0x18E2 UInt16 offset -32768 (0x8000=0 mbar; 0x8003..0x8014=+3..+20 mbar su vettura)",
+        "sourceName": "Analisi statica Bosch EDC17C69 + log Stelvio 949 (772B5C88)",
+        "sectionOrPage": "Record 0x220A18, descrittore 0x22A588, sorgente RAM 0xB0000C02",
         "version": "10SW043727",
-        "date": "2026-11-27",
-        "applicability": "Stelvio 2.2 JTDm EDC17C69",
-        "testResult": "Verificato su log reale Stelvio 949 (62 18 E2 80 03..80 14); da confrontare punto-punto con Launch X431 a KOEO e sotto carico"
+        "date": "2026-11-29",
+        "applicability": "Formato verificato sul binario G142_V1",
+        "testResult": "Due byte. Interpretazione UInt16 meno 32768 coerente con il log; offset fisico e scala da verificare con manometro a portata comparabile."
       }
     },
     {
@@ -1159,9 +1159,9 @@
       }
     },
     {
-      "id": "ecm_dpf_soot_grams",
-      "nameIt": "Massa particolato / fuliggine stimata",
-      "shortNameIt": "Fuliggine",
+      "id": "ecm_dpf_18aa_payload",
+      "nameIt": "Istogramma diagnostico 2218AA",
+      "shortNameIt": "Istogramma 18AA",
       "categoryIt": "DPF",
       "ecu": "ECM",
       "canRequestHeader": "18DA10F1",
@@ -1173,28 +1173,26 @@
       "lengthBytes": 2,
       "endianness": "big",
       "isSigned": false,
-      "scale": 0.1,
+      "scale": 1.0,
       "offset": 0.0,
-      "unit": "g",
+      "unit": "",
       "minValid": 0.0,
-      "maxValid": 150.0,
-      "invalidRawSentinels": [
-        65535
-      ],
-      "signalKind": "ecuEstimate",
+      "maxValid": 65535.0,
+      "invalidRawSentinels": [],
+      "signalKind": "rawDiagnostic",
       "verificationLevel": "verifiedBinaryAndSource",
       "applicableVariants": [
-        "stelvio-949-22jtdm-210-e6b-g141",
         "stelvio-949-22jtdm-210-e6b-g142"
       ],
       "sourceReference": {
-        "sourceName": "Tabella UDS $22 EDC17C69 (len=12B multi-frame) + calibrazione PFltLd_mRes_CUR",
-        "sectionOrPage": "DID 0x18AA (0.1 g/LSB) - richiede riassemblaggio ISO-TP First+Consecutive Frame",
+        "sourceName": "Analisi statica Bosch EDC17C69",
+        "sectionOrPage": "Record 0x220910, routine UDS 0x2E93C0, accumulo e quote da 0x26B760 a 0x26B9FC",
         "version": "10SW043727",
-        "date": "2026-11-27",
-        "applicability": "Stelvio 2.2 JTDm EDC17C69",
-        "testResult": "Verificato multi-frame in tabella binaria + replay"
-      }
+        "date": "2026-11-29",
+        "applicability": "Formato verificato sul binario G142_V1",
+        "testResult": "12 byte. I primi due riportano i minuti conteggiati. Gli altri dieci riportano le quote percentuali intere delle classi. Il significato delle classi resta da identificare."
+      },
+      "independentPhysicalCheckIt": "Le quote per classe sono disponibili quando l'identità software letta è 10SW043727. Per la massa di fuliggine serve un parametro dedicato."
     },
     {
       "id": "ecm_dpf_regen_progress",
@@ -1533,7 +1531,7 @@
     },
     {
       "id": "ecm_oil_pressure_switch",
-      "nameIt": "Stato pressione olio (switch 22194D)",
+      "nameIt": "Stato pressione olio (22194D)",
       "shortNameIt": "Stato P. Olio",
       "categoryIt": "Olio & Lubrificazione",
       "ecu": "ECM",
@@ -1556,7 +1554,7 @@
       ],
       "signalKind": "statusCounter",
       "verificationLevel": "verifiedBinaryAndSource",
-      "independentPhysicalCheckIt": "Sui 2.2 JTDm Euro 6b senza sensore analogico lineare dedicato, la pressione reale in bar richiede manometro meccanico sulla testata/scambiatore.",
+      "independentPhysicalCheckIt": "Il 2.2 JTDm ha un sensore sullo scambiatore. 22194D espone lo stato UDS. Per la lettura numerica usare CAN 0x4B2 e per verificarla confrontarla con un manometro.",
       "applicableVariants": [
         "stelvio-949-22jtdm-210-e6b-g141",
         "stelvio-949-22jtdm-210-e6b-g142"
@@ -4987,10 +4985,10 @@
       }
     },
     {
-      "id": "cand_ecm_dpf_status_enum",
-      "nameIt": "[CANDIDATA] Stato rigenerazione DPF / NSC (DID 2218E5 enum 0..7)",
-      "shortNameIt": "Stato DPF/NSC",
-      "categoryIt": "Variabili Candidate",
+      "id": "ecm_dpf_uds_status_18e5",
+      "nameIt": "Stato numerico DPF via UDS 2218E5",
+      "shortNameIt": "Stato UDS 18E5",
+      "categoryIt": "DPF / Scarico",
       "ecu": "ECM",
       "canRequestHeader": "18DA10F1",
       "canResponseHeader": "18DAF110",
@@ -5003,27 +5001,24 @@
       "isSigned": false,
       "scale": 1.0,
       "offset": 0.0,
-      "unit": "stato",
+      "unit": "",
       "minValid": 0.0,
-      "maxValid": 7.0,
-      "invalidRawSentinels": [
-        255
-      ],
+      "maxValid": 127.0,
+      "invalidRawSentinels": [],
       "signalKind": "statusCounter",
-      "verificationLevel": "candidateUnverified",
+      "verificationLevel": "verifiedBinaryAndSource",
       "applicableVariants": [
-        "stelvio-949-22jtdm-210-e6b-g141",
-        "stelvio-949-22jtdm-210-e6b-g142",
-        "stelvio-949-22jtdm-e6d-scr"
+        "stelvio-949-22jtdm-210-e6b-g142"
       ],
       "sourceReference": {
-        "sourceName": "danardi78 PIDs + BACCAble dpfRegenEnumStrings (0x5AE)",
-        "sectionOrPage": "DID 0x18E5 (0=NONE, 1=DPF LO, 2=DPF HI, 3=NSC De-NOx, 4=NSC De-SOx, 5=SCR HeatUp)",
-        "version": "1.3.0",
-        "date": "2026-11-28",
-        "applicability": "Candidata per verifica col Launch su 10SW043727",
-        "testResult": "Mantenuta candidata finché non confrontata durante rigenerazione reale"
-      }
+        "sourceName": "Analisi statica Bosch EDC17C69",
+        "sectionOrPage": "Record 0x220A30, descrittore 0x22A57C, routine 0x2EA6E0",
+        "version": "10SW043727",
+        "date": "2026-11-29",
+        "applicability": "Formato verificato sul binario G142_V1",
+        "testResult": "Un byte da RAM 0xB0003989 con maschera 0x7F. Significato dei singoli valori da verificare su vettura."
+      },
+      "independentPhysicalCheckIt": "Registrare il valore e gli orari di 2218E5 e 0x5AE nello stesso ciclo. La corrispondenza dei valori resta da verificare."
     },
     {
       "id": "cand_scr_adblue_liters",

@@ -119,6 +119,22 @@ public struct KOEODPFZeroCalibration: Codable, Sendable, Equatable {
     public let rawHexSamples: [String]
     public let rawIntSamples: [Int]
     public let verifiedEngineOffRPM: Double
+    public let observations: [DiagnosticComparisonContext]?
+
+    public var hasVerifiedEngineOff: Bool {
+        guard let observations, !observations.isEmpty else { return false }
+        return observations.allSatisfy { observation in
+            guard observation.engine.state == .stopped,
+                  let pressure = observation.samples.first(where: { $0.parameterId == "ecm_dpf_diff_pressure" }) else { return false }
+            let obdZeros = observation.engine.rpmSamples.filter {
+                $0.parameterId == "obd_rpm_010c" && $0.value == 0 &&
+                    (0...DiagnosticComparisonContext.maximumSampleAgeSeconds).contains($0.ageSeconds) &&
+                    abs($0.timestamp.timeIntervalSince(pressure.timestamp)) <= DiagnosticComparisonContext.maximumSkewSeconds
+            }
+            return obdZeros.contains { $0.timestamp <= pressure.timestamp } &&
+                obdZeros.contains { $0.timestamp >= pressure.timestamp }
+        }
+    }
 
     public init(
         recordedAt: Date = Date(),
@@ -126,7 +142,8 @@ public struct KOEODPFZeroCalibration: Codable, Sendable, Equatable {
         sampleCount: Int,
         rawHexSamples: [String],
         rawIntSamples: [Int],
-        verifiedEngineOffRPM: Double
+        verifiedEngineOffRPM: Double,
+        observations: [DiagnosticComparisonContext]? = nil
     ) {
         self.recordedAt = recordedAt
         self.offsetMbar = offsetMbar
@@ -134,6 +151,7 @@ public struct KOEODPFZeroCalibration: Codable, Sendable, Equatable {
         self.rawHexSamples = rawHexSamples
         self.rawIntSamples = rawIntSamples
         self.verifiedEngineOffRPM = verifiedEngineOffRPM
+        self.observations = observations
     }
 
     public func compensatedDeltaP(from measuredMbar: Double) -> Double {
@@ -176,6 +194,7 @@ public struct SamplePoint: Codable, Sendable, Equatable, Identifiable {
     public let freshness: SampleFreshness
     public let attemptStatus: ReadAttemptStatus?
     public let attributedViaEchoedDID: Bool
+    public let comparisonContext: DiagnosticComparisonContext?
 
     public init(
         id: UUID = UUID(),
@@ -190,7 +209,8 @@ public struct SamplePoint: Codable, Sendable, Equatable, Identifiable {
         latencyMs: Double,
         freshness: SampleFreshness,
         attemptStatus: ReadAttemptStatus? = nil,
-        attributedViaEchoedDID: Bool = false
+        attributedViaEchoedDID: Bool = false,
+        comparisonContext: DiagnosticComparisonContext? = nil
     ) {
         self.id = id
         self.parameterId = parameterId
@@ -205,28 +225,43 @@ public struct SamplePoint: Codable, Sendable, Equatable, Identifiable {
         self.freshness = freshness
         self.attemptStatus = attemptStatus
         self.attributedViaEchoedDID = attributedViaEchoedDID
+        self.comparisonContext = comparisonContext
     }
 
     enum CodingKeys: String, CodingKey {
         case id, parameterId, timestamp, elapsedSec, value, rawHex, rawInteger
-        case requestedCommandHex, sourceHeader, latencyMs, freshness, attemptStatus, attributedViaEchoedDID
+        case requestedCommandHex, sourceHeader, latencyMs, freshness, attemptStatus, attributedViaEchoedDID, comparisonContext
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        parameterId = try c.decode(String.self, forKey: .parameterId)
+        let storedParameterID = try c.decode(String.self, forKey: .parameterId)
+        parameterId = DPFDiagnosticSignals.currentParameterID(storedParameterID)
         timestamp = try c.decode(Date.self, forKey: .timestamp)
         elapsedSec = try c.decode(Double.self, forKey: .elapsedSec)
-        value = try c.decodeIfPresent(Double.self, forKey: .value)
+        let storedValue = try c.decodeIfPresent(Double.self, forKey: .value)
         rawHex = try c.decode(String.self, forKey: .rawHex)
-        rawInteger = try c.decodeIfPresent(Int.self, forKey: .rawInteger)
+        let storedInteger = try c.decodeIfPresent(Int.self, forKey: .rawInteger)
+        let legacy18AA = storedParameterID == DPFDiagnosticSignals.legacySootGrams
+        let recoveredWord = legacy18AA && storedValue != nil ? DPFDiagnosticSignals.leadingWord18AA(rawHex: rawHex) : nil
+        value = legacy18AA ? recoveredWord.map(Double.init) : storedValue
+        rawInteger = legacy18AA ? recoveredWord : storedInteger
         requestedCommandHex = try c.decodeIfPresent(String.self, forKey: .requestedCommandHex)
         sourceHeader = try c.decodeIfPresent(String.self, forKey: .sourceHeader)
         latencyMs = try c.decode(Double.self, forKey: .latencyMs)
-        freshness = try c.decode(SampleFreshness.self, forKey: .freshness)
-        attemptStatus = try c.decodeIfPresent(ReadAttemptStatus.self, forKey: .attemptStatus)
+        let storedFreshness = try c.decode(SampleFreshness.self, forKey: .freshness)
+        let storedStatus = try c.decodeIfPresent(ReadAttemptStatus.self, forKey: .attemptStatus)
+        if legacy18AA && storedValue != nil && recoveredWord == nil {
+            let reason = "Payload 2218AA storico incompleto"
+            freshness = .missing(reasonIt: reason)
+            attemptStatus = .decodeFailed(reasonIt: reason)
+        } else {
+            freshness = storedFreshness
+            attemptStatus = storedStatus
+        }
         attributedViaEchoedDID = try c.decodeIfPresent(Bool.self, forKey: .attributedViaEchoedDID) ?? false
+        comparisonContext = try c.decodeIfPresent(DiagnosticComparisonContext.self, forKey: .comparisonContext)
     }
 }
 

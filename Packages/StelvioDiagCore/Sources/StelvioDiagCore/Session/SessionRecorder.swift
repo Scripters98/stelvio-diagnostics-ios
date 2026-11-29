@@ -1,6 +1,8 @@
 import Foundation
 
 public struct RecordedSession: Codable, Sendable, Equatable, Identifiable {
+    private static let currentDiagnosticsVersion = 2
+    private let diagnosticsVersion: Int
     public let id: String
     public var titleIt: String
     public let createdAt: Date
@@ -22,8 +24,21 @@ public struct RecordedSession: Codable, Sendable, Equatable, Identifiable {
     public var healthReport: VehicleHealthReport?
     public var calibrationVerification: CalibrationVerificationReport?
     public var koeoDPFZero: KOEODPFZeroCalibration?
+    public var postRegenCapture: DPFPostRegenCapture?
     public var pairedComparisons: [PairedSignalComparison]
     public var c1BroadcastSnapshot: C1CANBroadcastSnapshot?
+
+    var latestDPF18AASample: SamplePoint? {
+        samples.lazy.filter {
+            $0.parameterId == DPFDiagnosticSignals.payload18AA && $0.value != nil &&
+                !$0.freshness.isMissingOrStale && $0.attemptStatus?.isValid != false
+        }
+            .max(by: { $0.timestamp < $1.timestamp })
+    }
+
+    var latestOilPressureAttempt: SamplePoint? {
+        samples.lazy.filter { $0.parameterId == OilPressureCAN.parameterId }.max(by: { $0.timestamp < $1.timestamp })
+    }
 
     public init(
         id: String = UUID().uuidString,
@@ -48,8 +63,10 @@ public struct RecordedSession: Codable, Sendable, Equatable, Identifiable {
         calibrationVerification: CalibrationVerificationReport? = nil,
         koeoDPFZero: KOEODPFZeroCalibration? = nil,
         pairedComparisons: [PairedSignalComparison] = [],
+        postRegenCapture: DPFPostRegenCapture? = nil,
         c1BroadcastSnapshot: C1CANBroadcastSnapshot? = nil
     ) {
+        self.diagnosticsVersion = Self.currentDiagnosticsVersion
         self.id = id
         self.titleIt = titleIt
         self.createdAt = createdAt
@@ -72,18 +89,21 @@ public struct RecordedSession: Codable, Sendable, Equatable, Identifiable {
         self.calibrationVerification = calibrationVerification
         self.koeoDPFZero = koeoDPFZero
         self.pairedComparisons = pairedComparisons
+        self.postRegenCapture = postRegenCapture
         self.c1BroadcastSnapshot = c1BroadcastSnapshot
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, titleIt, createdAt, isExampleReplay, vehicleModel, variantId, vin, adapterName
+        case diagnosticsVersion, id, titleIt, createdAt, isExampleReplay, vehicleModel, variantId, vin, adapterName
         case ecuIdentities, dtcs, markers, samples, channelHealthSnapshot, analysisResults
         case imaRecords, flightRecorder, regenEventsLog, regenEvents, healthReport
-        case calibrationVerification, koeoDPFZero, pairedComparisons, c1BroadcastSnapshot
+        case calibrationVerification, koeoDPFZero, pairedComparisons, c1BroadcastSnapshot, postRegenCapture
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let storedVersion = try c.decodeIfPresent(Int.self, forKey: .diagnosticsVersion) ?? 1
+        diagnosticsVersion = Self.currentDiagnosticsVersion
         id = try c.decode(String.self, forKey: .id)
         titleIt = try c.decode(String.self, forKey: .titleIt)
         createdAt = try c.decode(Date.self, forKey: .createdAt)
@@ -106,7 +126,61 @@ public struct RecordedSession: Codable, Sendable, Equatable, Identifiable {
         calibrationVerification = try c.decodeIfPresent(CalibrationVerificationReport.self, forKey: .calibrationVerification)
         koeoDPFZero = try c.decodeIfPresent(KOEODPFZeroCalibration.self, forKey: .koeoDPFZero)
         pairedComparisons = try c.decodeIfPresent([PairedSignalComparison].self, forKey: .pairedComparisons) ?? []
+        postRegenCapture = try c.decodeIfPresent(DPFPostRegenCapture.self, forKey: .postRegenCapture)
         c1BroadcastSnapshot = try c.decodeIfPresent(C1CANBroadcastSnapshot.self, forKey: .c1BroadcastSnapshot)
+        if storedVersion < Self.currentDiagnosticsVersion {
+            channelHealthSnapshot.removeAll { DPFDiagnosticSignals.currentParameterID($0.parameterId) != $0.parameterId }
+            analysisResults.removeAll { $0.symptomTitleIt.hasPrefix("DPF:") }
+            if healthReport != nil {
+                let values = Dictionary(samples.compactMap { sample in
+                    sample.usableDiagnosticValue.map { (sample.parameterId, $0) }
+                }, uniquingKeysWith: { _, newer in newer })
+                healthReport = VehicleHealthEvaluator.evaluate(
+                    latestValues: values, dtcs: dtcs, ecuStates: [],
+                    pairedComparisons: pairedComparisons, koeoZero: koeoDPFZero
+                )
+            }
+            if !regenEvents.isEmpty {
+                regenEvents = regenEvents.map { event in
+                    var signals = event.triggeringSignals
+                    signals.removeValue(forKey: "2218AA_fuliggine")
+                    let completedByCounter = signals["riscontro_completamento"] == "incremento_contatore_2218A4"
+                    let interruptedByCounter = signals["riscontro_interruzione"] == "incremento_contatore_2218A5"
+                    let kind: DPFRegenerationPhase
+                    let body: String
+                    switch event.kind {
+                    case .completed where completedByCounter:
+                        kind = .completed
+                        body = "Il contatore ECU delle rigenerazioni è aumentato."
+                    case .interrupted where interruptedByCounter:
+                        kind = .interrupted
+                        body = "Il contatore ECU delle interruzioni è aumentato."
+                    case .completed, .interrupted:
+                        kind = .indeterminate
+                        body = "Esito storico da rivalutare sui campioni e sui contatori ECU."
+                        signals.removeValue(forKey: "riscontro_completamento")
+                        signals.removeValue(forKey: "riscontro_interruzione")
+                    case .indeterminate:
+                        kind = .indeterminate
+                        body = signals["esito"] == "manca_riscontro_indipendente_contatori_o_residuo"
+                            ? "Ciclo terminato senza riscontro indipendente nei contatori ECU." : event.bodyIt
+                        signals.removeValue(forKey: "esito")
+                    default:
+                        kind = event.kind
+                        body = event.bodyIt
+                    }
+                    return DPFRegenNotificationEvent(
+                        id: event.id, kind: kind, stateOrigin: event.stateOrigin, timestamp: event.timestamp,
+                        titleIt: kind == event.kind ? event.titleIt : kind.labelIt, bodyIt: body,
+                        voicePromptIt: "", progressPct: event.progressPct, dpfTempUpC: event.dpfTempUpC,
+                        triggeringSignals: signals
+                    )
+                }
+                regenEventsLog = regenEvents.map(\.formattedExportSummaryIt)
+            } else {
+                regenEventsLog.removeAll { $0.contains("2218AA_fuliggine") || $0.contains("residuo_fisiologico_post_picco") }
+            }
+        }
     }
 }
 
@@ -126,7 +200,10 @@ public actor LocalSessionStore {
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            try container.encode(date.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+        }
         let data = try encoder.encode(session)
         let fileURL = directoryURL.appendingPathComponent("session_\(session.id).json")
         try data.write(to: fileURL, options: .atomic)
@@ -138,7 +215,13 @@ public actor LocalSessionStore {
         let files = try FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "json" }
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let text = try container.decode(String.self)
+            if let date = (try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+                ?? (try? Date(text, strategy: .iso8601)) { return date }
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Timestamp ISO 8601 non valido")
+        }
         var sessions: [RecordedSession] = []
         for url in files {
             if let data = try? Data(contentsOf: url), let s = try? decoder.decode(RecordedSession.self, from: data) {
@@ -163,14 +246,30 @@ public enum ReportExporter {
         return String(trimmed.prefix(6)) + String(repeating: "*", count: trimmed.count - 6)
     }
 
+    static func latestDPF18AALine(sample: SamplePoint, readECUSoftwareNumber: String?) -> String {
+        let details = DPF18AAHistogram.decode(rawHex: sample.rawHex, readECUSoftwareNumber: readECUSoftwareNumber)
+            .map { " · " + $0.summaryIt } ?? ""
+        return "- **Ultima risposta 2218AA** · \(sample.timestamp.ISO8601Format()) · `\(sample.rawHex)`\(details)"
+    }
+
+    static func oilPressureLine(sample: SamplePoint) -> String {
+        let pressure = sample.value.map { String(format: "%.1f bar", $0) } ?? "Frame assente"
+        let context = sample.comparisonContext.map { " · " + $0.engine.summaryIt } ?? ""
+        let raw = sample.rawHex.isEmpty ? "" : " · `\(sample.rawHex)`"
+        return "- **Ultima lettura pressione olio CAN 0x4B2** · \(sample.timestamp.ISO8601Format()) · \(pressure)\(raw)\(context)"
+    }
+
     private static func valueStateCode(for sample: SamplePoint, definition: ParameterDefinition?) -> String {
         guard sample.value != nil else { return "DATO_ASSENTE" }
         if case .stale = sample.freshness { return "PRECEDENTE_SCADUTO" }
+        if sample.parameterId == OilPressureCAN.parameterId { return "TRASMESSO_ECU_CAN" }
+        if sample.parameterId == DPFDiagnosticSignals.payload18AA { return "PAYLOAD_GREZZO" }
         switch definition?.signalKind {
         case .sensorMeasured: return "MISURATO_SENSORE"
         case .ecuEstimate: return "STIMA_ECU"
         case .commandedTarget: return "OBIETTIVO_ECU"
         case .statusCounter: return "STATO_CONTATORE"
+        case .rawDiagnostic: return "PAYLOAD_GREZZO"
         case .appCalculated: return "CALCOLATO_APP"
         case .none: return "VALIDO"
         }
@@ -186,19 +285,23 @@ public enum ReportExporter {
         let vinStr = redactPersonalData ? redactVIN(session.vin) : session.vin
         let readSw = cal.readECUSoftwareNumber ?? "NON_LETTA"
         lines.append("# Stelvio Diagnostica CSV;Sessione=\(session.titleIt);EsempioReplay=\(session.isExampleReplay);VIN=\(vinStr);ProfiloSelezionato=\(cal.selectedProfileVariantId);IdentitaSWLetta=\(readSw)")
-        lines.append("elapsed_sec,parameter_id,parameter_name_it,ecu,requested_did,signal_kind,value_state,value,unit,raw_hex,raw_int,latency_ms,interval_sec,freshness,diagnostic_outcome")
+        lines.append("elapsed_sec,parameter_id,parameter_name_it,ecu,requested_did,signal_kind,value_state,value,unit,raw_hex,raw_int,latency_ms,interval_sec,freshness,diagnostic_outcome,timestamp_utc,source_can_id")
 
         var prevValidElapsedByParam: [String: Double] = [:]
 
-        for s in session.samples.sorted(by: { $0.elapsedSec < $1.elapsedSec }) {
+        for s in session.samples.sorted(by: {
+            $0.timestamp == $1.timestamp ? $0.elapsedSec < $1.elapsedSec : $0.timestamp < $1.timestamp
+        }) {
             let p = parametersById[s.parameterId]
-            let name = (p?.nameIt ?? s.parameterId).replacingOccurrences(of: ",", with: " ")
+            let isOilPressure = s.parameterId == OilPressureCAN.parameterId
+            let name = (isOilPressure ? OilPressureCAN.nameIt : p?.nameIt ?? s.parameterId).replacingOccurrences(of: ",", with: " ")
             let ecu = p?.ecu ?? "ECM"
-            let reqDid = s.requestedCommandHex ?? p?.requestHexCommand ?? "-"
-            let kind = p?.signalKind.labelIt.replacingOccurrences(of: ",", with: " ") ?? "-"
+            let reqDid = isOilPressure ? "CAN 0x4B2" : s.requestedCommandHex ?? p?.requestHexCommand ?? "-"
+            let kind = isOilPressure ? "Broadcast ECU" : p?.signalKind.labelIt.replacingOccurrences(of: ",", with: " ") ?? "-"
             let stateCode = valueStateCode(for: s, definition: p)
-            let unit = p?.unit ?? ""
-            let valStr = s.value.map { String(format: "%.4f", $0) } ?? ""
+            let unit = isOilPressure ? OilPressureCAN.unit : p?.unit ?? ""
+            let valStr = s.parameterId == DPFDiagnosticSignals.payload18AA
+                ? "" : (s.value.map { String(format: "%.4f", $0) } ?? "")
             let rawIntStr = s.rawInteger.map(String.init) ?? ""
             var intervalStr = ""
             if s.value != nil, case .fresh = s.freshness {
@@ -209,6 +312,10 @@ public enum ReportExporter {
             }
             let fresh = s.freshness.badgeTextIt
             let diag: String = {
+                if isOilPressure {
+                    return s.comparisonContext?.engine.summaryIt.replacingOccurrences(of: ",", with: " ")
+                        ?? (s.value == nil ? "Frame 0x4B2 assente" : "Frame 0x4B2 ricevuto")
+                }
                 if let st = s.attemptStatus {
                     if st.isValid {
                         return s.attributedViaEchoedDID ? "Valido (attribuito da DID eco)" : "Valido"
@@ -216,7 +323,7 @@ public enum ReportExporter {
                     return st.explanationIt.replacingOccurrences(of: ",", with: ";")
                 }
                 if case .stale(let age) = s.freshness {
-                    return String(format: "Lettura precedente vecchia (età %.1fs)", age)
+                    return String(format: "Lettura precedente vecchia (età %.1fs)", age).replacingOccurrences(of: ",", with: ";")
                 }
                 if case .missing(let reason) = s.freshness {
                     return reason.replacingOccurrences(of: ",", with: ";")
@@ -225,8 +332,10 @@ public enum ReportExporter {
             }()
 
             lines.append(String(
-                format: "%.3f,%@,%@,%@,%@,%@,%@,%@,%@,%@,%@,%.1f,%@,%@,%@",
-                s.elapsedSec, s.parameterId, name, ecu, reqDid, kind, stateCode, valStr, unit, s.rawHex, rawIntStr, s.latencyMs, intervalStr, fresh, diag
+                format: "%.3f,%@,%@,%@,%@,%@,%@,%@,%@,%@,%@,%.1f,%@,%@,%@,%@,%@",
+                s.elapsedSec, s.parameterId, name, ecu, reqDid, kind, stateCode, valStr, unit, s.rawHex, rawIntStr, s.latencyMs, intervalStr, fresh, diag,
+                s.timestamp.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
+                s.sourceHeader ?? ""
             ))
         }
         return lines.joined(separator: "\n") + "\n"
@@ -259,14 +368,20 @@ public enum ReportExporter {
         - **Interfaccia**: \(adapterOut)
         """
 
-        if let zero = session.koeoDPFZero {
+        if let zero = session.koeoDPFZero, zero.hasVerifiedEngineOff {
             md += String(format: "\n- **Zero ΔP DPF registrato a KOEO (motore spento %.0f rpm)**: `%+.1f mbar` (%d campioni, grezzo `%@`)", zero.verifiedEngineOffRPM, zero.offsetMbar, zero.sampleCount, zero.rawHexSamples.joined(separator: " / "))
+            for observation in zero.observations ?? [] {
+                md += "\n  - \(observation.summaryIt)"
+            }
         }
         if let bc = session.c1BroadcastSnapshot {
             let pStr = bc.oilPressureBar.map { String(format: "%.1f bar", $0) } ?? "n/d"
             let tStr = bc.oilTemperatureC.map { String(format: "%.0f °C", $0) } ?? "n/d"
             let mStr = bc.dpfRegenModeDescriptionIt ?? "n/d"
-            md += "\n- **Broadcast C1-CAN 11-bit (`0x4B2` / `0x5AE`)**: Pressione olio `\(pStr)` · Temp. olio `\(tStr)` · Stato DPF/NSC `\(mStr)`"
+            md += "\n- **Istantanea C1-CAN (`0x4B2` / `0x5AE`)** · Pressione olio trasmessa `\(pStr)` · Temp. olio `\(tStr)` · Stato DPF/NSC `\(mStr)`"
+        }
+        if let sample = session.latestOilPressureAttempt {
+            md += "\n" + oilPressureLine(sample: sample)
         }
 
         md += "\n\n## 1. Centraline Identificate\n"
@@ -307,8 +422,18 @@ public enum ReportExporter {
         if !session.pairedComparisons.isEmpty {
             md += "\n## 4. Confronto Coppie Sincrone (Obiettivo vs Misurato)\n"
             for pair in session.pairedComparisons {
-                md += "- **\(pair.titleIt)** [\(pair.status.rawValue)]: \(pair.summaryIt)\n"
+                md += "- **\(pair.titleIt)** [\(pair.status.rawValue)]: \(pair.summaryWithContextIt)\n"
             }
+        }
+
+        if let power = session.samples.last(where: { $0.parameterId == "calc_power_cv" })?.comparisonContext {
+            md += "\n- **Ultimo calcolo potenza** · \(power.summaryIt)\n"
+        }
+        if let capture = session.postRegenCapture {
+            md += "\n- \(capture.summaryIt)\n"
+        }
+        if let sample = session.latestDPF18AASample {
+            md += "\n" + latestDPF18AALine(sample: sample, readECUSoftwareNumber: cal.readECUSoftwareNumber) + "\n"
         }
 
         md += "\n## 5. Eventi Rigenerazione DPF & Marcatori Operatore\n"
@@ -348,9 +473,14 @@ public enum ReportExporter {
             let stateDetail: String
             switch disp {
             case .validFresh(let v, let age, let rHex, let rInt):
-                stateDetail = String(format: "VALIDO LIVE: %.2f %@ (età %.1fs · grezzo `%@`%@)", v, unit, age, rHex, rInt.map { " / raw=\($0)" } ?? "")
+                stateDetail = h.parameterId == DPFDiagnosticSignals.payload18AA
+                    ? String(format: "PAYLOAD GREZZO: `%@` (età %.1fs)", rHex, age)
+                    : String(format: "VALIDO LIVE: %.2f %@ (età %.1fs · grezzo `%@`%@)", v, unit, age, rHex, rInt.map { " / raw=\($0)" } ?? "")
             case .staleLastValid(let v, let age, let rHex, let rInt, let fail):
-                stateDetail = String(format: "LETTURA PRECEDENTE VECCHIA: %.2f %@ (età %.1fs · grezzo `%@`%@%@)", v, unit, age, rHex, rInt.map { " / raw=\($0)" } ?? "", fail.map { " · ultimo tentativo: \($0)" } ?? "")
+                let failureNote = fail.map { " · ultimo tentativo: \($0)" } ?? ""
+                stateDetail = h.parameterId == DPFDiagnosticSignals.payload18AA
+                    ? String(format: "PAYLOAD GREZZO PRECEDENTE: `%@` (età %.1fs)%@", rHex, age, failureNote)
+                    : String(format: "LETTURA PRECEDENTE VECCHIA: %.2f %@ (età %.1fs · grezzo `%@`%@%@)", v, unit, age, rHex, rInt.map { " / raw=\($0)" } ?? "", failureNote)
             case .absent(let reason, let lastHex):
                 stateDetail = "DATO ASSENTE: \(reason)" + (lastHex.map { " (grezzo `\($0)`)" } ?? "")
             }

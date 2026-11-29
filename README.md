@@ -11,6 +11,10 @@ Applicazione iOS nativa in lingua italiana sviluppata in Swift 6 / SwiftUI / Cor
    - **Modalità Reale**: premi *Cerca adattatori BLE*, seleziona il tuo **KONNWEI**, verifica automaticamente il profilo GATT (`FFF0 / FFF1 / FFF2` o fallback `18F0`), l'interprete ELM327 (`ATZ`, `ATSP7`, `ATRV`) e le centraline raggiunte (`ECM 18DA10F1`, `TCM 18DA18F1`, `BCM 18DA40F1`, `IPC`, `AWD`, `RFHUB`).
    - **Modalità Esempio (Replay Offline)**: scegli una delle **4 sessioni dimostrative** contrassegnate dal banner *MODALITÀ ESEMPIO (REPLAY OFFLINE)* per provare identificazione ECU, lettura DTC, grafici, diagnosi guidata ed esportazione Markdown e CSV con identificativi oscurati.
 
+In **Misure → Registrazione tragitto**, avvia **Registra tutti i parametri** per leggere a rotazione i canali verificati e compatibili con il profilo ECU, compresa la pressione olio se l’adattatore riceve `0x4B2`. La frequenza dipende dalla velocità dell’adattatore e dal numero di canali. La modalità salva una copia locale circa ogni 30 secondi e alla fine del tragitto. In **Sessioni → Esporta report e CSV** trovi una riga per ogni campione con data e ora UTC, valore, unità, esito, byte grezzi e identificatore CAN quando disponibile.
+
+In **Misure → Cattura CAN grezza** puoi effettuare un ascolto passivo della rete C1-CAN visibile dalla presa, senza filtro per ID. Esporta il testo originale dell’ELM327 e l’inizio e la fine della finestra di ascolto. Durante questa finestra l’adattatore è riservato alla cattura CAN.
+
 La versione corrente usa la connessione al veicolo per la lettura diagnostica. La cancellazione DTC si può simulare nel replay. Attuatori, adattamenti e PROXI espongono i controlli preliminari. Lo sblocco tramite AutoAuth richiede un’integrazione ufficiale collaudata. La matrice di copertura riporta le prove su cui si basa ciascuna funzione.
 
 ---

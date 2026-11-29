@@ -108,7 +108,7 @@ public struct VehicleHealthReport: Codable, Sendable, Equatable {
 public enum VehicleHealthEvaluator {
     public static func evaluate(
         latestValues: [String: Double],
-        koeoValues: [String: Double],
+        koeoValues _: [String: Double] = [:],
         dtcs: [DTCRecord],
         ecuStates: [ECUCommunicationState],
         pairedComparisons: [PairedSignalComparison] = [],
@@ -118,19 +118,17 @@ public enum VehicleHealthEvaluator {
 
         // 1. DPF & Sensore ΔP
         let dpLive = latestValues["ecm_dpf_diff_pressure"]
-        let dpKoeo = koeoZero?.offsetMbar ?? koeoValues["ecm_dpf_diff_pressure"]
+        let dpKoeo = koeoZero.flatMap { $0.hasVerifiedEngineOff ? $0.offsetMbar : nil }
         let dpEffective = dpLive ?? dpKoeo
         let tempUp = latestValues["ecm_dpf_temp_up"]
-        let soot = latestValues["ecm_dpf_soot_grams"]
         let clog = latestValues["ecm_dpf_clogging_pct"]
         let meanDist = latestValues["ecm_dpf_mean_distance"]
         let dpfDTCs = dtcs.filter { ["P244A", "P244B", "P2463", "P2002", "P14D1", "P2452", "P2453"].contains($0.code) }.map(\.code)
 
         var dpfMissing: [String] = []
         if dpEffective == nil { dpfMissing.append("Pressione differenziale DPF (2218E2)") }
-        if soot == nil { dpfMissing.append("Fuliggine stimata (2218AA)") }
         if clog == nil { dpfMissing.append("Intasamento % (2218E4)") }
-        let dpfAvailableCount = 3 - dpfMissing.count
+        let dpfAvailableCount = 2 - dpfMissing.count
 
         let dpfMeasuredStr: String = {
             var parts: [String] = []
@@ -141,23 +139,22 @@ public enum VehicleHealthEvaluator {
         }()
         let dpfEstStr: String = {
             var parts: [String] = []
-            if let soot { parts.append(String(format: "Fuliggine %.1f g", soot)) }
             if let clog { parts.append(String(format: "Intasamento %.1f%%", clog)) }
             if let meanDist { parts.append(String(format: "Media %.0f km", meanDist)) }
             return parts.isEmpty ? "Stime ECU: assenti" : "Stime ECU: " + parts.joined(separator: " · ")
         }()
 
-        if dpEffective != nil || soot != nil || clog != nil || !dpfDTCs.isEmpty {
+        if dpEffective != nil || clog != nil || !dpfDTCs.isEmpty {
             var penalty = 0
             var st: SubsystemHealthStatus = .optimal
-            var note = "Parametri DPF misurati e stimati coerenti."
+            var note = "Pressione differenziale e stima di intasamento disponibili."
 
-            if (soot != nil || clog != nil) && dpEffective == nil {
+            if clog != nil && dpEffective == nil {
                 st = .partialData
                 note = "DPF — dati parziali. Pressione differenziale assente"
-            } else if dpEffective != nil && soot == nil && clog == nil {
+            } else if dpEffective != nil && clog == nil {
                 st = .partialData
-                note = "DPF — dati parziali. Stime fuliggine/intasamento assenti"
+                note = "DPF — dati parziali. Stima intasamento assente"
             }
 
             if let dpKoeo, abs(dpKoeo) > 3.0 {
@@ -185,7 +182,7 @@ public enum VehicleHealthEvaluator {
                 summaryIt: note,
                 measuredDetailIt: "\(dpfMeasuredStr) | \(dpfEstStr)",
                 detectedDTCs: dpfDTCs,
-                dataAvailabilityIt: "Copertura DPF: \(dpfAvailableCount)/3 segnali chiave" + (dpfMissing.isEmpty ? "" : " (assenti: \(dpfMissing.joined(separator: ", ")))"),
+                dataAvailabilityIt: "Copertura DPF: \(dpfAvailableCount)/2 segnali chiave" + (dpfMissing.isEmpty ? "" : " (assenti: \(dpfMissing.joined(separator: ", ")))"),
                 measuredSignalsIt: dpfMeasuredStr,
                 ecuEstimatedSignalsIt: dpfEstStr,
                 missingSignalsIt: dpfMissing
@@ -196,10 +193,10 @@ public enum VehicleHealthEvaluator {
                 nameIt: "DPF & Sensore ΔP",
                 status: .unavailable,
                 scoreImpact: 0,
-                summaryIt: "DPF — dati assenti (2218E2, 2218AA, 2218E4 non letti).",
+                summaryIt: "DPF — dati assenti (2218E2 e 2218E4 non letti).",
                 measuredDetailIt: "Misurati sensore: assenti | Stime ECU: assenti",
                 detectedDTCs: [],
-                dataAvailabilityIt: "Copertura DPF: 0/3 segnali chiave",
+                dataAvailabilityIt: "Copertura DPF: 0/2 segnali chiave",
                 measuredSignalsIt: "Misurati sensore: assenti",
                 ecuEstimatedSignalsIt: "Stime ECU: assenti",
                 missingSignalsIt: dpfMissing
@@ -210,7 +207,9 @@ public enum VehicleHealthEvaluator {
         let vEcm = latestValues["ecm_voltage_internal"]
         let vIbs = latestValues["bcm_voltage_ibs"]
         let soc = latestValues["bcm_soc_ibs"]
-        let rpm = latestValues["ecm_rpm"] ?? latestValues["obd_rpm_010c"] ?? 0
+        let voltagePair = pairedComparisons.first { $0.id == "ibs_ecm_voltage" }
+        let voltageDrop = voltagePair?.verifiedDeviation.map { -$0 }
+        let rpm = voltagePair?.context?.engine.rpm
         let batDTCs = dtcs.filter { ["P0562", "P0563", "U0140"].contains($0.code) }.map(\.code)
         var batMissing: [String] = []
         if vEcm == nil { batMissing.append("Tensione ECM (221955)") }
@@ -219,22 +218,22 @@ public enum VehicleHealthEvaluator {
 
         if vEcm != nil || vIbs != nil || soc != nil || !batDTCs.isEmpty {
             var penalty = 0
-            var st: SubsystemHealthStatus = (vEcm == nil || vIbs == nil) ? .partialData : .optimal
-            var note = st == .partialData
-                ? "Alimentazione — dati parziali (\(batMissing.joined(separator: ", ")) assente)."
-                : "Alimentazione e sensore IBS stabili."
-            if let vEcm, let vIbs, (vIbs - vEcm) > 0.55 {
+            var st: SubsystemHealthStatus = voltageDrop == nil ? .partialData : .optimal
+            var note = voltageDrop == nil
+                ? "Alimentazione — caduta IBS→ECM non valutabile."
+                : "Tensioni ECM e IBS allineate."
+            if let voltageDrop, voltageDrop > 0.55 {
                 penalty += 15
                 st = .warning
-                note = String(format: "Caduta di tensione IBS→ECM (%.2f V): verificare relè/masse.", vIbs - vEcm)
+                note = String(format: "Caduta di tensione IBS→ECM (%.2f V): verificare relè/masse.", voltageDrop)
             }
             if let soc, soc < 70 {
                 penalty += 15
                 st = .warning
                 note = String(format: "SoC batteria basso (%.0f%%).", soc)
             }
-            if let vCheck = vEcm ?? vIbs {
-                if rpm < 100 && vCheck < 12.1 {
+            if voltageDrop != nil, let vCheck = voltagePair?.measuredValue, let rpm {
+                if rpm == 0 && vCheck < 12.1 {
                     penalty += 20
                     st = .critical
                     note = String(format: "Tensione KOEO bassa (%.2f V < 12.1 V).", vCheck)
@@ -245,6 +244,7 @@ public enum VehicleHealthEvaluator {
                 }
             }
             let measStr = "Misurati sensore: V.ECM \(vEcm.map { String(format: "%.2fV", $0) } ?? "assente") · V.IBS \(vIbs.map { String(format: "%.2fV", $0) } ?? "assente")"
+            let comparisonDetail = voltagePair.map { " | " + $0.summaryWithContextIt } ?? ""
             let estStr = "Stime ECU: SoC \(soc.map { String(format: "%.0f%%", $0) } ?? "assente")"
             items.append(SubsystemHealthItem(
                 id: "health_battery",
@@ -252,7 +252,7 @@ public enum VehicleHealthEvaluator {
                 status: st,
                 scoreImpact: penalty,
                 summaryIt: note,
-                measuredDetailIt: "\(measStr) | \(estStr)",
+                measuredDetailIt: "\(measStr) | \(estStr)\(comparisonDetail)",
                 detectedDTCs: batDTCs,
                 dataAvailabilityIt: "Copertura Alimentazione: \(3 - batMissing.count)/3 segnali",
                 measuredSignalsIt: measStr,
@@ -288,17 +288,11 @@ public enum VehicleHealthEvaluator {
 
         if !cVals.isEmpty || railMeas != nil || railReq != nil || !injDTCs.isEmpty {
             let maxCorr = cVals.map { abs($0) }.max() ?? 0
-            let alignedRailDiff: Double? = {
-                if let railPair {
-                    return railPair.deviationMeasuredMinusTarget.map { abs($0) }
-                }
-                if let r = railReq, let m = railMeas { return abs(m - r) }
-                return nil
-            }()
+            let alignedRailDiff = railPair?.verifiedDeviation.map { abs($0) }
             var penalty = 0
-            var st: SubsystemHealthStatus = injMissing.isEmpty ? .optimal : .partialData
+            var st: SubsystemHealthStatus = injMissing.isEmpty && alignedRailDiff != nil ? .optimal : .partialData
             var note = st == .partialData
-                ? "Iniezione — dati parziali (\(injMissing.joined(separator: ", ")) assente)."
+                ? (injMissing.isEmpty ? "Scostamento Rail non verificato." : "Iniezione — dati parziali (\(injMissing.joined(separator: ", ")) assente).")
                 : "Bilanciamento iniettori e pressione rail nella norma."
             if maxCorr > 1.5 {
                 penalty += 20

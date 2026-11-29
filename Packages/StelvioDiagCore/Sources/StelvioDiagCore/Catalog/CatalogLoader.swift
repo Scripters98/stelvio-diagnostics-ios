@@ -159,6 +159,26 @@ public struct DiagnosticCatalogBundle: Sendable {
     public func parameter(id: String) -> ParameterDefinition? {
         parameters.first { $0.id == id }
     }
+
+    public func tripRecordingBatches(variantID: String) -> [[ParameterDefinition]] {
+        let eligible = verifiedParameters.filter {
+            $0.applicableVariants.isEmpty || $0.applicableVariants.contains(variantID)
+        }
+        var requestGroups: [[ParameterDefinition]] = []
+        var groupIndex: [String: Int] = [:]
+        for parameter in PairedSignalEvaluator.enforceAdjacentPairOrder(eligible) {
+            let key = "\(parameter.canRequestHeader)|\(parameter.canResponseHeader)|\(parameter.requestHexCommand)"
+            if let index = groupIndex[key] {
+                requestGroups[index].append(parameter)
+            } else {
+                groupIndex[key] = requestGroups.count
+                requestGroups.append([parameter])
+            }
+        }
+        return stride(from: 0, to: requestGroups.count, by: 8).map { start in
+            requestGroups[start..<min(start + 8, requestGroups.count)].flatMap { $0 }
+        }
+    }
 }
 
 public enum CatalogLoader {

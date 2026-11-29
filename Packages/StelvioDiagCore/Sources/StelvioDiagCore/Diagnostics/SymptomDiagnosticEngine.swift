@@ -41,21 +41,29 @@ public enum SymptomDiagnosticEngine {
         verifiedCalibrationVariantId: String? = nil,
         dtcs: [DTCRecord],
         latestValues: [String: Double],
-        koeoValues: [String: Double] = [:],
+        koeoValues _: [String: Double] = [:],
         pairedComparisons: [PairedSignalComparison] = [],
         koeoZero: KOEODPFZeroCalibration? = nil,
-        symptomFocus: String? = nil
+        symptomFocus: String? = nil,
+        latestSamples: [String: SamplePoint] = [:],
+        evaluatedAt: Date = Date(),
+        postRegenCapture: DPFPostRegenCapture? = nil
     ) -> [SymptomAnalysisResult] {
         var results: [SymptomAnalysisResult] = []
         let codes = Set(dtcs.map { $0.code.uppercased() })
         let effectiveVariant = verifiedCalibrationVariantId ?? variantId
         let isCalibrationVerified = (verifiedCalibrationVariantId != nil)
 
-        // 1. DPF: rigenerazioni frequenti (~50 km), durata lampo (~3 min), sosta al 20% con ~10g
-        let dpIdleOrLast = latestValues["ecm_dpf_diff_pressure"]
-        let dpKoeo = koeoZero?.offsetMbar ?? koeoValues["ecm_dpf_diff_pressure"]
-        let sootG = latestValues["ecm_dpf_soot_grams"]
-        let clogPct = latestValues["ecm_dpf_clogging_pct"]
+        // 1. DPF: rigenerazioni frequenti e contropressione
+        let verifiedZero = koeoZero.flatMap { $0.hasVerifiedEngineOff ? $0 : nil }
+        let rpmSamples = DiagnosticComparisonContext.rpmSamples(in: latestSamples)
+        let dpSample = latestSamples["ecm_dpf_diff_pressure"]
+        let dpContext = dpSample.map {
+            DiagnosticComparisonContext(samples: [$0], rpmSamples: rpmSamples, evaluatedAt: evaluatedAt)
+        }
+        let dpCurrent = dpSample.flatMap {
+            DiagnosticComparisonContext.isRecent($0, at: evaluatedAt) ? $0.usableDiagnosticValue : nil
+        }
         let meanDist = latestValues["ecm_dpf_mean_distance"]
         let meanDurMin = latestValues["ecm_dpf_mean_duration"]
         let kmSinceRepl = latestValues["ecm_dpf_km_replacement"]
@@ -65,10 +73,10 @@ public enum SymptomDiagnosticEngine {
             results.append(analyzeDPFShortCycle(
                 variantId: effectiveVariant,
                 isCalibrationVerified: isCalibrationVerified,
-                dpKoeo: dpKoeo,
-                dpCurrent: dpIdleOrLast,
-                sootG: sootG,
-                clogPct: clogPct,
+                verifiedZero: verifiedZero,
+                dpCurrent: dpCurrent,
+                dpContext: dpContext,
+                postRegenCapture: postRegenCapture,
                 meanDist: meanDist,
                 meanDurMin: meanDurMin,
                 kmSinceRepl: kmSinceRepl,
@@ -78,12 +86,18 @@ public enum SymptomDiagnosticEngine {
 
         // 2. Sovralimentazione insufficiente (P0299) con allineamento assoluto/relativo e coppie sincrone
         if symptomFocus == "p0299_underboost" || codes.contains("P0299") {
-            results.append(analyzeUnderboost(variantId: effectiveVariant, values: latestValues, pairedComparisons: pairedComparisons))
+            results.append(analyzeUnderboost(
+                variantId: effectiveVariant, pairedComparisons: pairedComparisons,
+                samples: latestSamples, evaluatedAt: evaluatedAt
+            ))
         }
 
         // 3. Pressione olio / Solenoide pompa variabile
         if symptomFocus == "oil_pressure" || codes.contains("P0520") || codes.contains("P06DA") {
-            results.append(analyzeOilPressure(variantId: variantId, dtcs: dtcs, values: latestValues))
+            results.append(analyzeOilPressure(
+                variantId: variantId, dtcs: dtcs, values: latestValues,
+                pressure: latestSamples[OilPressureCAN.parameterId], evaluatedAt: evaluatedAt
+            ))
         }
 
         // 4. U05AA pompa ausiliaria BT
@@ -107,10 +121,10 @@ public enum SymptomDiagnosticEngine {
     private static func analyzeDPFShortCycle(
         variantId: String,
         isCalibrationVerified: Bool,
-        dpKoeo: Double?,
+        verifiedZero: KOEODPFZeroCalibration?,
         dpCurrent: Double?,
-        sootG: Double?,
-        clogPct: Double?,
+        dpContext: DiagnosticComparisonContext?,
+        postRegenCapture: DPFPostRegenCapture?,
         meanDist: Double?,
         meanDurMin: Double?,
         kmSinceRepl: Double?,
@@ -118,7 +132,7 @@ public enum SymptomDiagnosticEngine {
     ) -> SymptomAnalysisResult {
         var obs: [DiagnosticObservation] = []
         let calRuleNote = (isCalibrationVerified && variantId.contains("g142"))
-            ? "Regola verificata su calibrazione letta 10SW043727 (PFltLd_facSotMeasMax_C = 8.192, residuo PFltLd_mSotResi_CUR = 3,5–4,9 g)"
+            ? "Sul binario 10SW043727, 2218AA espone un contatore temporale e dieci quote percentuali per classe."
             : "Soglie generiche 2.2 JTDm Euro 6b (identità SW 10SW043727 non ancora verificata via UDS F194)"
 
         obs.append(DiagnosticObservation(
@@ -128,12 +142,14 @@ public enum SymptomDiagnosticEngine {
             interpretationIt: calRuleNote
         ))
 
+        let dpKoeo = verifiedZero?.offsetMbar
         if dpKoeo == nil && dpCurrent == nil {
             obs.append(DiagnosticObservation(
                 labelIt: "Pressione differenziale DPF (2218E2)",
                 measuredValue: "Assente",
                 expectedReference: "0 ± 2 mbar KOEO / 3–12 mbar minimo",
-                interpretationIt: "DPF — dati parziali. Pressione differenziale assente: registrare lo zero a quadro acceso (MAR) e verificare risposta 62 18 E2."
+                interpretationIt: "Registrare lo zero a quadro acceso (MAR) e verificare la risposta 62 18 E2. "
+                    + (dpContext?.summaryIt ?? "Campione di pressione recente assente.")
             ))
         }
         if let dpKoeo {
@@ -141,25 +157,25 @@ public enum SymptomDiagnosticEngine {
                 labelIt: "ΔP DPF a quadro acceso / motore spento (KOEO)",
                 measuredValue: String(format: "%.0f mbar", dpKoeo),
                 expectedReference: "0 ± 2 mbar",
-                interpretationIt: abs(dpKoeo) > 3 ? "Offset anomalo a portata gas nulla: indica zero sensore errato, condensa o tubo piegato." : "Zero sensore ΔP corretto."
+                interpretationIt: (abs(dpKoeo) > 3 ? "Offset anomalo a portata nulla." : "Offset compatibile con la portata nulla.")
+                    + " · " + (verifiedZero?.observations?.map(\.summaryIt).joined(separator: " / ") ?? "")
             ))
         }
         if let dpCurrent {
             obs.append(DiagnosticObservation(
                 labelIt: "ΔP DPF corrente",
                 measuredValue: String(format: "%.0f mbar", dpCurrent),
-                expectedReference: "3–10 mbar al minimo / 25–50 mbar a 2500 giri (DPF pulito)",
-                interpretationIt: dpCurrent > 15 ? "Contropressione elevata rispetto al carico teorico." : "Contropressione compatibile con il carico."
+                expectedReference: "Misura con manometro differenziale a portata di scarico comparabile",
+                interpretationIt: "Il confronto richiede misure OBD e manometro a portata comparabile. "
+                    + (dpContext?.summaryIt ?? "Provenienza temporale non registrata.")
             ))
         }
-        if let sootG, let clogPct {
-            obs.append(DiagnosticObservation(
-                labelIt: "Confronto Fuliggine stimata (g) vs Intasamento %",
-                measuredValue: String(format: "%.1f g vs %.1f%%", sootG, clogPct),
-                expectedReference: "Soglia rigenerazione normale 22–24 g / 100%; fine ciclo ~3,5–4,9 g (20%)",
-                interpretationIt: (clogPct >= 95 && sootG < 14) ? "Divergenza netta: % guidata dal sensore ΔP (PFltLd_swtFlwRstnRgn_C = 1), non dall'accumulo matematico." : "Coerenza tra stima in grammi e percentuale."
-            ))
-        }
+        obs.append(DiagnosticObservation(
+            labelIt: "Payload 2218AA dopo rigenerazione confermata",
+            measuredValue: postRegenCapture?.rawHex ?? "Campione non disponibile",
+            expectedReference: "Risposta ISO-TP completa acquisita entro 10 secondi dalla conferma",
+            interpretationIt: postRegenCapture?.summaryIt ?? "Per i grammi residui serve un parametro dedicato della massa di fuliggine."
+        ))
         if let kmSinceRepl {
             obs.append(DiagnosticObservation(
                 labelIt: "Km percorsi dall'ultimo reset 'Sostituzione DPF' (223806)",
@@ -173,13 +189,13 @@ public enum SymptomDiagnosticEngine {
         if (dpKoeo ?? 0) > 3 {
             hyps.append(DiagnosticHypothesis(
                 titleIt: "Offset sensore ΔP errato o condensa/tubicino pizzicato dopo smontaggio turbina",
-                compatibilityScore: "Alta",
+                compatibilityScore: "Da verificare",
                 supportingEvidenceIt: [
                     String(format: "ΔP KOEO letto %.0f mbar (> 3 mbar a motore spento).", dpKoeo ?? 0),
-                    "Spiega la risalita rapida in 50 km tramite il ramo PFltLd_swtFlwRstnRgn_C (sensibilità 8.192 su 10SW043727)."
+                    "Uno scostamento del sensore può influire sulla stima dell’intasamento. Verificare lo zero e la conversione in mbar."
                 ],
                 discriminatingNextCheckIt: "Scollegare i due tubi sul sensore ΔP a quadro acceso: se resta > 2 mbar sostituire o riapprendere il sensore ΔP; se scende a 0 mbar ispezionare il tubo a valle.",
-                independentPhysicalTestIt: "Manometro differenziale esterno collegato ai raccordi del sensore."
+                independentPhysicalTestIt: "Confrontare la ΔP OBD e il manometro differenziale esterno a portata di scarico comparabile."
             ))
         }
         if (kmSinceRepl ?? 99999) < 2000 {
@@ -187,8 +203,7 @@ public enum SymptomDiagnosticEngine {
                 titleIt: "Azzeramento 'Sostituzione DPF' eseguito su filtro usato (ceneri non bruciabili residue)",
                 compatibilityScore: "Alta",
                 supportingEvidenceIt: [
-                    String(format: "DID 223806 indica solo %.0f km dall'ultima sostituzione.", kmSinceRepl ?? 0),
-                    "Con soli ~10 g di fuliggine la rigenerazione si chiude in ~3 min al ~20% fisiologico (PFltLd_mSotResi_CUR = 3,5–4,9 g), ma la cenere mantiene alto il ΔP."
+                    String(format: "DID 223806 indica solo %.0f km dall'ultima sostituzione.", kmSinceRepl ?? 0)
                 ],
                 discriminatingNextCheckIt: "Verificare se il filtro è stato lavato a banco. In caso contrario la centralina scambia la contropressione delle ceneri per fuliggine.",
                 independentPhysicalTestIt: "Contropressione con manometro o verifica fisica/endoscopica intasamento da ceneri."
@@ -208,7 +223,7 @@ public enum SymptomDiagnosticEngine {
             symptomTitleIt: "DPF: rigenerazioni frequenti (~50 km), durata ~3 min, ritorno al 20%",
             verdict: .multipleCompatibleHypotheses,
             variantId: variantId,
-            summaryIt: "La centralina interrompe rapidamente la rigenerazione perché trova poca fuliggine reale (~10 g → 3 min → 20%), ma il ramo basato sulla resistenza al flusso (ΔP) raggiunge il 100% in ~50 km.",
+            summaryIt: "Confrontare la ΔP con il manometro a portata comparabile. Leggere la massa di fuliggine residua con un parametro dedicato subito dopo la fine confermata del ciclo.",
             observations: obs,
             hypotheses: hyps,
             nonConclusiveReasonIt: nil
@@ -217,89 +232,65 @@ public enum SymptomDiagnosticEngine {
 
     private static func analyzeUnderboost(
         variantId: String,
-        values: [String: Double],
-        pairedComparisons: [PairedSignalComparison] = []
+        pairedComparisons: [PairedSignalComparison],
+        samples: [String: SamplePoint],
+        evaluatedAt: Date
     ) -> SymptomAnalysisResult {
-        let rpm = values["ecm_rpm"] ?? values["obd_rpm_010c"] ?? 0
-        let fuel = values["ecm_fuel_total"] ?? 0
-        let baro = values["ecm_baro_pressure"] ?? 1000
-        let reqAbs = values["ecm_boost_target"] ?? 0
-        let measAbs = values["ecm_boost_measured"] ?? 0
-        let reqRelBar = (reqAbs - baro) / 1000.0
-        let measRelBar = (measAbs - baro) / 1000.0
         let mapPair = pairedComparisons.first { $0.id == "map_boost" }
-        // Se sono presenti campioni con timestamp ma lo scarto temporale supera la finestra sincrona, non usa una differenza fuorviante
-        let deltaMbar: Double = {
-            if let mapPair {
-                if let alignedDev = mapPair.deviationMeasuredMinusTarget {
-                    return -alignedDev // deficit = target - measured
-                }
-                return 0
-            }
-            return reqAbs - measAbs
-        }()
-        let vgtReq = values["ecm_vgt_target"]
-        let vgtMeas = values["ecm_vgt_measured"]
-        let mafReq = values["ecm_maf_target"]
-        let mafMeas = values["ecm_maf_measured"]
-        let dp = values["ecm_dpf_diff_pressure"]
-
-        let pairNote: String = {
-            if let mapPair, mapPair.status != .aligned {
-                return mapPair.summaryIt
-            }
-            return String(format: "Deficit di sovralimentazione pari a %.0f mbar sulla medesima base assoluta (P_atm=%.0f mbar).", deltaMbar, baro)
-        }()
-
-        var obs: [DiagnosticObservation] = [
-            DiagnosticObservation(
-                labelIt: "Allineamento Boost a giri \(Int(rpm)) rpm / carico \(String(format: "%.1f", fuel)) mm³/ciclo",
-                measuredValue: String(format: "Mis: %.0f mbar abs (%.2f bar rel) vs Obiet: %.0f mbar abs (%.2f bar rel)", measAbs, measRelBar, reqAbs, reqRelBar),
-                expectedReference: "Scostamento sincrono a regime stabilizzato < 120 mbar",
-                interpretationIt: pairNote
+        let vgtPair = pairedComparisons.first { $0.id == "vgt_pos" }
+        let mafPair = pairedComparisons.first { $0.id == "maf_air" }
+        let vgtDeviation = vgtPair?.verifiedDeviation
+        let boostSamples = ["ecm_boost_target", "ecm_boost_measured", "ecm_baro_pressure"].compactMap { samples[$0] }
+        let relativeContext = boostSamples.count == 3
+            ? DiagnosticComparisonContext.synchronous(
+                samples: boostSamples, rpmSamples: DiagnosticComparisonContext.rpmSamples(in: samples), evaluatedAt: evaluatedAt
+            ) : nil
+        var boostValue = mapPair?.context == nil ? "Coppia sincrona non disponibile" : mapPair?.summaryIt ?? ""
+        if let relativeContext, let target = relativeContext.samples[0].value,
+           let measured = relativeContext.samples[1].value, let barometric = relativeContext.samples[2].value {
+            boostValue = String(
+                format: "Mis. %.0f mbar abs (%.2f bar rel) · Obiet. %.0f mbar abs (%.2f bar rel)",
+                measured, (measured - barometric) / 1000, target, (target - barometric) / 1000
             )
-        ]
-
-        if let vgtReq, let vgtMeas {
-            obs.append(DiagnosticObservation(
-                labelIt: "Posizione geometria variabile turbo (VGT)",
-                measuredValue: String(format: "Mis %.1f%% vs Obiet %.1f%%", vgtMeas, vgtReq),
-                expectedReference: "Differenza < 5%",
-                interpretationIt: abs(vgtReq - vgtMeas) < 5 ? "La VGT sta seguendo correttamente il comando ECU, escludendo in prima battuta un grippaggio netto dell'attuatore." : "Scostamento sensibile tra comando e feedback VGT."
-            ))
         }
-        if let mafReq, let mafMeas {
+        var obs = [DiagnosticObservation(
+            labelIt: "Pressione turbo",
+            measuredValue: boostValue,
+            expectedReference: "Scostamento sincrono a regime stabilizzato < 120 mbar",
+            interpretationIt: relativeContext?.summaryIt ?? mapPair?.context?.summaryIt ?? "Provenienza temporale non registrata"
+        )]
+        for (pair, label, reference) in [
+            (vgtPair, "Posizione geometria variabile turbo (VGT)", "Differenza < 5%"),
+            (mafPair, "Portata aria debimetro (MAF)", "Coerente con boost")
+        ] {
             obs.append(DiagnosticObservation(
-                labelIt: "Portata aria debimetro (MAF)",
-                measuredValue: String(format: "Mis %.0f vs Obiet %.0f mg/ciclo", mafMeas, mafReq),
-                expectedReference: "Coerente con boost",
-                interpretationIt: (mafMeas > mafReq && deltaMbar > 150) ? "Debimetro alto ma pressione collettore bassa: firma classica di perdita/manicotto fessurato DOPO il compressore!" : "Confrontare andamento con tenuta circuito."
+                labelIt: label,
+                measuredValue: pair?.context == nil ? "Coppia sincrona non disponibile" : pair?.summaryIt ?? "",
+                expectedReference: reference,
+                interpretationIt: pair?.context?.summaryIt ?? "Provenienza temporale non registrata"
             ))
         }
 
         let hyps = [
             DiagnosticHypothesis(
                 titleIt: "Perdita aria in pressione dopo il turbocompressore (manicotto/intercooler/O-ring)",
-                compatibilityScore: (mafMeas ?? 0) > (mafReq ?? 0) && deltaMbar > 150 ? "Molto Alta" : "Alta",
+                compatibilityScore: "Da verificare",
                 supportingEvidenceIt: [
-                    String(format: "Scostamento boost %.0f mbar con VGT al %.0f%%.", deltaMbar, vgtMeas ?? 0),
-                    (mafMeas ?? 0) > (mafReq ?? 0) ? "Il compressore aspira più aria del target ma la pressione non sale nel collettore." : "Verificare tenuta circuito sovralimentazione."
+                    mapPair?.summaryWithContextIt ?? "Scostamento boost non disponibile."
                 ],
                 discriminatingNextCheckIt: "NON sostituire il turbocompressore prima di aver eseguito una prova di tenuta con tappo e manometro/macchina del fumo da 1 bar sull'intero circuito compressore-intercooler-collettore.",
                 independentPhysicalTestIt: "Prova tenuta in pressione a 1.0–1.2 bar con fumo + ispezione manicotto uscita turbo e guarnizione scambiatore."
             ),
             DiagnosticHypothesis(
                 titleIt: "Eccessiva contropressione DPF che frena la turbina",
-                compatibilityScore: (dp ?? 0) > 120 ? "Alta" : "Bassa",
-                supportingEvidenceIt: [
-                    String(format: "ΔP DPF letto %.0f mbar.", dp ?? 0)
-                ],
+                compatibilityScore: "Da verificare",
+                supportingEvidenceIt: ["Serve una misura indipendente della ΔP a portata comparabile."],
                 discriminatingNextCheckIt: "Verificare ΔP DPF sotto carico rispetto ai giri motore; se supera 250–300 mbar la turbina non riesce a prendere giri.",
                 independentPhysicalTestIt: "Manometro contropressione a monte del DPF."
             ),
             DiagnosticHypothesis(
                 titleIt: "Attuatore VGT / polmoncino o elettrovalvola Pierburg",
-                compatibilityScore: abs((vgtReq ?? 0) - (vgtMeas ?? 0)) > 8 ? "Alta" : "Media",
+                compatibilityScore: abs(vgtDeviation ?? 0) > 8 ? "Alta" : "Media",
                 supportingEvidenceIt: ["Controllo diretto su escursione asta VGT."],
                 discriminatingNextCheckIt: "Verificare corsa meccanica asta VGT con pompa a vuoto manuale e tenuta membrana.",
                 independentPhysicalTestIt: "Vacuometro su linea comando depressione e pompa a depressione manuale sull'attuatore VGT."
@@ -317,17 +308,28 @@ public enum SymptomDiagnosticEngine {
         )
     }
 
-    private static func analyzeOilPressure(variantId: String, dtcs: [DTCRecord], values: [String: Double]) -> SymptomAnalysisResult {
+    private static func analyzeOilPressure(
+        variantId: String, dtcs: [DTCRecord], values: [String: Double], pressure: SamplePoint?, evaluatedAt: Date
+    ) -> SymptomAnalysisResult {
         let sw = values["ecm_oil_pressure_switch"]
         let stage = values["ecm_oil_pump_stage"]
-        let obs = [
+        var obs = [
             DiagnosticObservation(
-                labelIt: "Switch pressione olio (22194D) & Stadio pompa (22194F)",
-                measuredValue: "Switch=\(sw.map { String(format: "%.0f", $0) } ?? "N/D"), Stadio=\(stage.map { String(format: "%.0f", $0) } ?? "N/D")",
-                expectedReference: "Su Euro 6b NSC la ECU non dispone di trasduttore lineare in bar",
-                interpretationIt: "L'app non inventa un valore in bar non presente in centralina: serve manometro meccanico."
+                labelIt: "Stato pressione (22194D) e comando pompa (22194F)",
+                measuredValue: "Stato \(sw.map { String(format: "%.0f", $0) } ?? "N/D") · Comando \(stage.map { String(format: "%.0f", $0) } ?? "N/D")",
+                expectedReference: "Pressione pubblicata separatamente sul CAN 0x4B2",
+                interpretationIt: "Confrontare la lettura CAN con la pressione al manometro."
             )
         ]
+        if let pressure, DiagnosticComparisonContext.isRecent(pressure, at: evaluatedAt),
+           let bar = pressure.usableDiagnosticValue {
+            obs.append(DiagnosticObservation(
+                labelIt: "Pressione olio CAN 0x4B2",
+                measuredValue: String(format: "%.1f bar", bar),
+                expectedReference: "Manometro alle stesse condizioni di giri e temperatura olio",
+                interpretationIt: pressure.comparisonContext?.summaryIt ?? pressure.timestamp.ISO8601Format()
+            ))
+        }
         let hyps = [
             DiagnosticHypothesis(
                 titleIt: "Cavitazione / aspirazione aria dal gommino pescante olio o difetto solenoide pompa",
@@ -341,7 +343,7 @@ public enum SymptomDiagnosticEngine {
             symptomTitleIt: "Anomalia pressione olio motore",
             verdict: .multipleCompatibleHypotheses,
             variantId: variantId,
-            summaryIt: "Senza trasduttore analogico in centralina Euro 6b è obbligatoria la misura fisica diretta della pressione olio.",
+            summaryIt: "Il CAN 0x4B2 riporta la pressione trasmessa dalla ECU. In caso di anomalia verificare la pressione fisica con un manometro.",
             observations: obs,
             hypotheses: hyps,
             nonConclusiveReasonIt: nil

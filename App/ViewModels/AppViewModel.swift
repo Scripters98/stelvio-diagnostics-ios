@@ -17,8 +17,8 @@ enum TelemetryPreset: String, CaseIterable, Identifiable {
         switch self {
         case .dpfFocused:
             return [
-                "ecm_dpf_diff_pressure", "ecm_rpm", "ecm_dpf_temp_up", "ecm_dpf_temp_down",
-                "ecm_dpf_soot_grams", "ecm_dpf_clogging_pct", "ecm_dpf_regen_progress",
+                "ecm_dpf_diff_pressure", "ecm_rpm", "obd_rpm_010c", "ecm_dpf_temp_up", "ecm_dpf_temp_down",
+                DPFDiagnosticSignals.payload18AA, "ecm_dpf_clogging_pct", "ecm_dpf_regen_progress", DPFDiagnosticSignals.udsStatus18E5,
                 "ecm_fuel_after", "ecm_dpf_interrupted_regens", "ecm_dpf_total_regens",
                 "ecm_dpf_km_since_regen", "ecm_dpf_flow_res_regens", "ecm_dpf_mean_distance",
                 "ecm_dpf_mean_duration", "ecm_dpf_km_replacement", "ecm_coolant_temp"
@@ -28,16 +28,17 @@ enum TelemetryPreset: String, CaseIterable, Identifiable {
                 "ecm_rpm", "ecm_coolant_temp", "ecm_voltage_internal",
                 "ecm_boost_target", "ecm_boost_measured", "ecm_baro_pressure",
                 "ecm_rail_target", "ecm_rail_measured", "ecm_dpf_diff_pressure",
-                "ecm_dpf_clogging_pct", "ecm_dpf_soot_grams",
+                "ecm_dpf_clogging_pct", DPFDiagnosticSignals.payload18AA,
                 "ecm_egr_target", "ecm_egr_measured", "calc_boost_rel_bar"
             ]
         case .dpfRegen:
             return [
-                "ecm_rpm", "ecm_coolant_temp", "ecm_dpf_diff_pressure",
-                "ecm_dpf_clogging_pct", "ecm_dpf_soot_grams", "ecm_dpf_regen_progress",
+                "ecm_rpm", "obd_rpm_010c", "ecm_coolant_temp", "ecm_dpf_diff_pressure",
+                "ecm_dpf_clogging_pct", DPFDiagnosticSignals.payload18AA, "ecm_dpf_regen_progress",
                 "ecm_dpf_temp_up", "ecm_dpf_temp_down", "ecm_egt_turbo_in",
                 "ecm_dpf_km_since_regen", "ecm_dpf_km_replacement", "ecm_dpf_flow_res_regens",
-                "ecm_fuel_after", "ecm_inj_adv_after", "ecm_dpf_mean_regen_temp"
+                "ecm_fuel_after", "ecm_inj_adv_after", "ecm_dpf_mean_regen_temp",
+                "ecm_dpf_total_regens", "ecm_dpf_interrupted_regens"
             ]
         case .turboAir:
             return [
@@ -99,6 +100,7 @@ final class AppViewModel: ObservableObject {
     @Published var c1BroadcastSnapshot: C1CANBroadcastSnapshot?
     @Published var isReadingC1Broadcast: Bool = false
     @Published var c1BroadcastStatusIt: String?
+    @Published private(set) var isMonitoringOilPressure = false
     @Published var proxiHexInput: String = ""
     @Published var proxiBackupReport: ProxiBackupInspectionReport?
     @Published var proxiInspectorStatusIt: String?
@@ -114,6 +116,13 @@ final class AppViewModel: ObservableObject {
 
     @Published var isPolling: Bool = false
     @Published var isRecording: Bool = false
+    @Published private(set) var isRecordingTrip = false
+    @Published private(set) var isFinishingTrip = false
+    @Published private(set) var tripSampleCount = 0
+    @Published private(set) var tripStatusIt: String?
+    @Published private(set) var isCapturingRawCAN = false
+    @Published private(set) var rawCANExportURL: URL?
+    @Published private(set) var rawCANStatusIt: String?
     @Published var sessionMarkers: [ReplayMarker] = []
     @Published var saveStatus: String?
     @Published var savedSessions: [RecordedSession] = []
@@ -160,6 +169,7 @@ final class AppViewModel: ObservableObject {
     @Published var koeoCalibrationStatusIt: String?
     @Published var isRecordingKOEOZero: Bool = false
     @Published var pairedComparisons: [PairedSignalComparison] = []
+    @Published var postRegenCapture: DPFPostRegenCapture?
     @Published var structuredRegenEvents: [DPFRegenNotificationEvent] = []
     @Published var busTimingProfile: OBDBusTimingProfile = .autoAdaptive
     @Published var busTimingSnapshot: OBDBusTimingSnapshot?
@@ -185,8 +195,20 @@ final class AppViewModel: ObservableObject {
     private var setupTask: Task<Void, Never>?
     private var dtcTask: Task<Void, Never>?
     private var pollingTask: Task<Void, Never>?
+    private var oilPressureTask: Task<Void, Never>?
     private var sessionStartDate: Date = Date()
     private var pollCycleIndex: Int = 0
+    private struct TripRecording {
+        let id = UUID().uuidString
+        let startedAt: Date
+        let batches: [[ParameterDefinition]]
+        var samples: [SamplePoint] = []
+        var markers: [ReplayMarker] = []
+        var nextCheckpoint: Date
+        var nextOilRead: Date
+    }
+    private var tripRecording: TripRecording?
+    private var tripSaveTask: Task<Void, Never>?
     private var dpfRegenMonitor = DPFRegenMonitor()
     private var streamTasks: [Task<Void, Never>] = []
     private let activeDiagService = ActiveDiagnosticsService()
@@ -194,7 +216,7 @@ final class AppViewModel: ObservableObject {
     init(preferences: UserDefaults = .standard, makeBLETransport: @escaping () -> DiagnosticTransportProtocol = { CoreBluetoothELMTransport() }) {
         self.makeBLETransport = makeBLETransport
         self.preferences = preferences
-        if let stored = preferences.stringArray(forKey: "telemetrySelection") { selectedParameterIds = Set(stored) }
+        if let stored = preferences.stringArray(forKey: "telemetrySelection") { selectedParameterIds = Set(stored.map(DPFDiagnosticSignals.currentParameterID)) }
         if let zeroData = preferences.data(forKey: "koeoDPFZeroCalibration"),
            let decodedZero = try? JSONDecoder().decode(KOEODPFZeroCalibration.self, from: zeroData) {
             koeoDPFZero = decodedZero
@@ -235,18 +257,21 @@ final class AppViewModel: ObservableObject {
                 sampleHistory.append(s)
             }
         }
-        pairedComparisons = PairedSignalEvaluator.evaluateAll(samplesByParamId: lastValidSamples)
     }
 
     var selectedParameters: [ParameterDefinition] {
         (catalog?.verifiedParameters ?? []).filter { selectedParameterIds.contains($0.id) }
     }
 
+    var displayedParameters: [ParameterDefinition] {
+        tripRecording?.batches.flatMap { $0 } ?? selectedParameters
+    }
+
     func setParameterSelection(_ ids: Set<String>) {
         let allowed = Set((catalog?.verifiedParameters ?? []).map(\.id))
         selectedParameterIds = ids.intersection(allowed)
         preferences.set(selectedParameterIds.sorted(), forKey: "telemetrySelection")
-        if selectedParameterIds.isEmpty { stopPolling() }
+        if selectedParameterIds.isEmpty && !isRecordingTrip { stopPolling() }
     }
 
     var sessionReady: Bool {
@@ -329,7 +354,10 @@ final class AppViewModel: ObservableObject {
         dtcTask?.cancel()
         scanningDTCs = false
         stopPolling()
+        stopOilPressureMonitoring()
+        isReadingC1Broadcast = false
         driver = nil
+        isRecordingKOEOZero = false
         preparingSession = false
         stack.elmInterpreter = .uninitialized
         for index in stack.ecuStates.indices {
@@ -375,6 +403,7 @@ final class AppViewModel: ObservableObject {
         activeSymptomAnalyses = []
         healthReport = nil
         koeoCalibrationStatusIt = nil
+        postRegenCapture = nil
         dpfRegenMonitor.reset()
         dpfRegenSnapshot = DPFRegenSnapshot()
         thermalCooldown = ThermalShutdownAdvisor.evaluate(values: [:], isRegenerating: false)
@@ -524,7 +553,7 @@ final class AppViewModel: ObservableObject {
 
     func scanAllECUDTCs() {
         guard let drv = driver, let modules = catalog?.modules, let dtcCat = catalog?.dtcs else { return }
-        guard sessionReady, !isPolling, !scanningDTCs else { return }
+        guard sessionReady, !isPolling, !scanningDTCs, !isCapturingRawCAN else { return }
         scanningDTCs = true
         dtcTask = Task {
             let records = await drv.scanAllModulesDTCs(modules: modules, catalog: dtcCat)
@@ -626,7 +655,9 @@ final class AppViewModel: ObservableObject {
 
     // MARK: - Polling Tempo Reale & Registrazione
     func togglePolling() {
-        if isPolling {
+        if isRecordingTrip {
+            finishTripRecording()
+        } else if isPolling {
             stopPolling()
         } else {
             startPolling()
@@ -634,7 +665,8 @@ final class AppViewModel: ObservableObject {
     }
 
     func startPolling() {
-        guard let driver, sessionReady, !selectedParameterIds.isEmpty, !isPolling, !scanningDTCs else { return }
+        guard let driver, sessionReady, isRecordingTrip || !selectedParameterIds.isEmpty,
+              !isPolling, !scanningDTCs, !isRecordingKOEOZero, !isCapturingRawCAN else { return }
         isPolling = true
         if !stack.isReplayMode && enableRegenNotifications {
             Task { _ = await IOSRegenNotificationManager.shared.requestAuthorizationIfNeeded() }
@@ -643,19 +675,41 @@ final class AppViewModel: ObservableObject {
         pollCycleIndex = 0
         pollingTask = Task {
             while !Task.isCancelled && isPolling {
-                let selected = selectedParameters
+                let tripBatches = tripRecording?.batches
+                let selected = tripBatches.map { $0[pollCycleIndex % $0.count] } ?? selectedParameters
+                let startedAt = tripRecording?.startedAt ?? sessionStartDate
                 let batch = await driver.pollParameters(
                     selected,
-                    sessionStart: sessionStartDate,
+                    sessionStart: startedAt,
                     totalChannelCount: selected.count,
                     cycleIndex: pollCycleIndex,
-                    scheduleMode: pollingScheduleMode,
+                    scheduleMode: tripBatches == nil ? pollingScheduleMode : .uniformEveryCycle,
                     useFrameCountOptimization: useFrameCountOptimization,
-                    allCatalogParameters: catalog?.parameters ?? []
+                    allCatalogParameters: catalog?.parameters ?? [],
+                    prioritizeDPFCompletionEvidence: dpfRegenSnapshot.isRegenerating || dpfRegenMonitor.isAwaitingPostRegenCapture
                 )
                 guard !Task.isCancelled else { return }
                 pollCycleIndex += 1
-                ingestBatchSamples(batch, recordToHistory: isRecording)
+                ingestBatchSamples(batch, recordToHistory: isRecording && !isRecordingTrip)
+                if isRecordingTrip {
+                    tripRecording?.samples.append(contentsOf: batch)
+                    tripSampleCount = tripRecording?.samples.count ?? 0
+                    if isFinishingTrip {
+                        stopPolling()
+                        return
+                    }
+                    if let nextOilRead = tripRecording?.nextOilRead, Date() >= nextOilRead {
+                        let rpm = catalog?.parameter(id: "obd_rpm_010c")
+                        let oil = await Task {
+                            await driver.readOilPressureSample(rpmDefinition: rpm, sessionStart: startedAt)
+                        }.value
+                        guard !Task.isCancelled else { return }
+                        ingestBatchSamples([oil], recordToHistory: false)
+                        tripRecording?.samples.append(oil)
+                        tripRecording?.nextOilRead = Date().addingTimeInterval(8)
+                        tripSampleCount = tripRecording?.samples.count ?? 0
+                    }
+                }
                 channelHealth = await driver.channelHealth
                 recentRequestTraces = await driver.recentRequestTraces
                 busTimingSnapshot = await driver.currentBusTimingSnapshot(activeChannelCount: selected.count)
@@ -669,12 +723,26 @@ final class AppViewModel: ObservableObject {
                     updateDPFRegenAndThermalState(at: clockTick, addMarkerOnTransition: isRecording)
                 }
                 runSymptomAnalysis()
+                if isFinishingTrip {
+                    stopPolling()
+                    return
+                }
+                if let nextCheckpoint = tripRecording?.nextCheckpoint, Date() >= nextCheckpoint {
+                    tripRecording?.nextCheckpoint = Date().addingTimeInterval(30)
+                    persistTrip(final: false)
+                }
                 try? await Task.sleep(nanoseconds: 120_000_000)
             }
         }
     }
 
     func stopPolling() {
+        if isRecordingTrip {
+            persistTrip(final: true)
+            tripRecording = nil
+            isRecordingTrip = false
+            isFinishingTrip = false
+        }
         isPolling = false
         isRecording = false
         pollingTask?.cancel()
@@ -682,11 +750,12 @@ final class AppViewModel: ObservableObject {
     }
 
     func toggleRecording() {
-        guard sessionReady, !scanningDTCs, !selectedParameterIds.isEmpty else { return }
+        guard !isRecordingTrip, !isCapturingRawCAN else { return }
+        guard sessionReady, !scanningDTCs, !selectedParameterIds.isEmpty || isMonitoringOilPressure else { return }
         isRecording.toggle()
         if isRecording {
-            if sampleHistory.isEmpty { sessionStartDate = Date() }
-            if !isPolling {
+            if sampleHistory.isEmpty && !isMonitoringOilPressure { sessionStartDate = Date() }
+            if !isPolling && !isMonitoringOilPressure {
                 startPolling()
             }
         }
@@ -695,13 +764,89 @@ final class AppViewModel: ObservableObject {
     func addMarker(label: String) {
         let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if let start = tripRecording?.startedAt {
+            tripRecording?.markers.append(ReplayMarker(timestampOffsetSec: max(0, Date().timeIntervalSince(start)), label: trimmed))
+            return
+        }
         let offset = Date().timeIntervalSince(sessionStartDate)
         sessionMarkers.append(ReplayMarker(timestampOffsetSec: max(0, offset), label: trimmed))
     }
 
+    var canStartTripRecording: Bool {
+        sessionReady && !stack.isReplayMode && !isPolling && !isRecording &&
+            !scanningDTCs && !isRecordingKOEOZero && !isReadingC1Broadcast && !isMonitoringOilPressure && !isCapturingRawCAN
+    }
+
+    func captureRawCAN() {
+        guard let driver, canStartTripRecording else { return }
+        isCapturingRawCAN = true
+        rawCANStatusIt = "Ascolto C1-CAN in corso…"
+        Task {
+            defer { isCapturingRawCAN = false }
+            do {
+                let output = try await driver.captureUnfilteredC1CAN()
+                let file = FileManager.default.temporaryDirectory.appendingPathComponent("Stelvio-CAN-\(UUID().uuidString.prefix(8)).txt")
+                try output.write(to: file, atomically: true, encoding: .utf8)
+                rawCANExportURL = file
+                rawCANStatusIt = "Cattura pronta."
+            } catch {
+                rawCANStatusIt = "Cattura interrotta. " + error.localizedDescription
+            }
+        }
+    }
+
+    func startTripRecording() {
+        guard canStartTripRecording else { return }
+        refreshCalibrationVerification()
+        let variant = calibrationVerification.verifiedVariantId ?? selectedVariantId
+        guard let batches = catalog?.tripRecordingBatches(variantID: variant), !batches.isEmpty else { return }
+        let now = Date()
+        tripRecording = TripRecording(startedAt: now, batches: batches, nextCheckpoint: now, nextOilRead: now)
+        tripSampleCount = 0
+        tripStatusIt = nil
+        isRecordingTrip = true
+        isRecording = true
+        startPolling()
+    }
+
+    func finishTripRecording() {
+        guard isRecordingTrip else { return }
+        isFinishingTrip = true
+    }
+
+    private func persistTrip(final: Bool) {
+        guard let trip = tripRecording, !trip.samples.isEmpty else {
+            if final { tripStatusIt = "Nessun campione acquisito." }
+            return
+        }
+        let session = buildRecordedSessionSnapshot(trip: trip)
+        let pendingSave = tripSaveTask
+        if final { tripStatusIt = "Salvataggio tragitto…" }
+        tripSaveTask = Task {
+            await pendingSave?.value
+            do {
+                _ = try await sessionStore.save(session)
+                if final {
+                    savedSessions.removeAll { $0.id == session.id }
+                    savedSessions.insert(session, at: 0)
+                    if !isRecordingTrip { tripStatusIt = "Tragitto salvato in Sessioni." }
+                }
+            } catch {
+                if final || tripRecording?.id == session.id {
+                    if final {
+                        savedSessions.removeAll { $0.id == session.id }
+                        savedSessions.insert(session, at: 0)
+                    }
+                    tripStatusIt = (final ? "Esporta il tragitto da Sessioni prima di chiudere l’app. " : "")
+                        + "Salvataggio non riuscito. " + error.localizedDescription
+                }
+            }
+        }
+    }
+
     /// Avvia la fase guidata a quadro acceso e motore spento (KOEO) per registrare lo zero del ΔP DPF (`22 18 E2`) e salvare l'offset.
     func recordGuidedKOEODPFZero() {
-        guard let driver, sessionReady, !isRecordingKOEOZero,
+        guard let driver, sessionReady, !isRecordingKOEOZero, !stack.isReplayMode, !isRecordingTrip, !isCapturingRawCAN,
               let params = catalog?.parameters,
               let dpDef = params.first(where: { $0.id == "ecm_dpf_diff_pressure" }),
               let rpmDef = params.first(where: { $0.id == "ecm_rpm" }) else {
@@ -711,19 +856,20 @@ final class AppViewModel: ObservableObject {
         let wasPolling = isPolling
         if wasPolling { stopPolling() }
         isRecordingKOEOZero = true
-        koeoCalibrationStatusIt = "Verifica motore spento (221000) e lettura 3 campioni di 2218E2…"
+        koeoCalibrationStatusIt = "Verifica 0 giri/min prima e dopo ciascuna lettura di ΔP…"
         Task {
             let outcome = await driver.recordGuidedKOEODPFZero(
                 dpDefinition: dpDef,
                 rpmDefinition: rpmDef,
+                obdRPMDefinition: params.first(where: { $0.id == "obd_rpm_010c" }),
                 sampleCount: 3,
                 sessionStart: sessionStartDate
             )
-            self.channelHealth = await driver.channelHealth
-            self.recentRequestTraces = await driver.recentRequestTraces
-            if let dpValid = await driver.lastValidSamples["ecm_dpf_diff_pressure"] {
-                self.ingestBatchSamples([dpValid], recordToHistory: isRecording)
-            }
+            let health = await driver.channelHealth
+            let traces = await driver.recentRequestTraces
+            guard self.driver === driver else { return }
+            self.channelHealth = health
+            self.recentRequestTraces = traces
             switch outcome {
             case .recorded(let cal):
                 self.koeoDPFZero = cal
@@ -746,13 +892,20 @@ final class AppViewModel: ObservableObject {
     }
 
     func buildCurrentRecordedSessionSnapshot() -> RecordedSession {
+        buildRecordedSessionSnapshot(trip: nil)
+    }
+
+    private func buildRecordedSessionSnapshot(trip: TripRecording?) -> RecordedSession {
         refreshCalibrationVerification()
         let ecmIdentity = stack.ecuStates.compactMap(\.identity)
-        let title = activeReplayTemplate != nil
+        let timestamp = trip?.startedAt ?? Date()
+        let title = trip != nil ? "Tragitto Stelvio (\(timestamp.formatted(date: .abbreviated, time: .shortened)))" : activeReplayTemplate != nil
             ? (activeReplayTemplate?.titleIt ?? "Sessione Replay Esempio")
             : "Sessione Stelvio (\(Date().formatted(date: .abbreviated, time: .shortened)))"
         return RecordedSession(
+            id: trip?.id ?? UUID().uuidString,
             titleIt: title,
+            createdAt: timestamp,
             isExampleReplay: activeReplayTemplate != nil,
             vehicleModel: "Alfa Romeo Stelvio 2.2 JTDm (949)",
             variantId: activeReplayTemplate?.vehicleProfile.variantId ?? selectedVariantId,
@@ -760,8 +913,8 @@ final class AppViewModel: ObservableObject {
             adapterName: gattReport?.peripheralName ?? "KONNWEI BLE 5.0",
             ecuIdentities: ecmIdentity,
             dtcs: dtcs,
-            markers: sessionMarkers,
-            samples: sampleHistory,
+            markers: trip?.markers ?? sessionMarkers,
+            samples: trip?.samples ?? sampleHistory,
             channelHealthSnapshot: Array(channelHealth.values),
             analysisResults: activeSymptomAnalyses,
             imaRecords: imaRecords,
@@ -770,24 +923,24 @@ final class AppViewModel: ObservableObject {
             regenEvents: structuredRegenEvents,
             healthReport: healthReport,
             calibrationVerification: calibrationVerification,
-            koeoDPFZero: koeoDPFZero,
+            koeoDPFZero: activeReplayTemplate == nil ? koeoDPFZero : nil,
             pairedComparisons: pairedComparisons,
+            postRegenCapture: postRegenCapture,
             c1BroadcastSnapshot: c1BroadcastSnapshot
         )
     }
 
     /// Esegue in sola lettura un ascolto passivo dei frame C1-CAN 11-bit (`0x4B2` pressione/temp. olio e `0x5AE` stato DPF/NSC), ripristinando sempre `ATSP7` UDS 29-bit.
     func readC1BroadcastSnapshot() {
-        guard let driver, sessionReady, !isReadingC1Broadcast else {
+        guard let driver, canStartOilPressureMonitoring, !isMonitoringOilPressure else {
             c1BroadcastStatusIt = "Connetti prima l'adattatore OBD o avvia una sessione Replay."
             return
         }
-        let wasPolling = isPolling
-        if wasPolling { stopPolling() }
         isReadingC1Broadcast = true
         c1BroadcastStatusIt = "Ascolto passivo C1-CAN 500 kbps (`0x4B2` / `0x5AE`) in corso…"
         Task {
             let snap = await driver.readPassiveC1CANBroadcastSnapshot()
+            guard self.driver === driver else { return }
             self.c1BroadcastSnapshot = snap
             if snap.oilPressureBar != nil || snap.dpfRegenModeRaw != nil {
                 self.c1BroadcastStatusIt = "Broadcast C1-CAN letto e sessione UDS 29-bit ripristinata."
@@ -795,8 +948,43 @@ final class AppViewModel: ObservableObject {
                 self.c1BroadcastStatusIt = "Nessun frame 0x4B2/0x5AE intercettato entro il timeout (verificare quadro MAR / motore avviato)."
             }
             self.isReadingC1Broadcast = false
-            if wasPolling { self.startPolling() }
         }
+    }
+
+    var canStartOilPressureMonitoring: Bool {
+        sessionReady && !isRecordingTrip && !isCapturingRawCAN && !isReadingC1Broadcast && !scanningDTCs && !isRecordingKOEOZero
+    }
+
+    func toggleOilPressureMonitoring() {
+        if isMonitoringOilPressure {
+            stopOilPressureMonitoring()
+            return
+        }
+        guard let driver, canStartOilPressureMonitoring else { return }
+        let rpm = catalog?.parameters.first { $0.id == "obd_rpm_010c" }
+        if !isPolling && sampleHistory.isEmpty { sessionStartDate = Date() }
+        isMonitoringOilPressure = true
+        oilPressureTask = Task {
+            while !Task.isCancelled && canStartOilPressureMonitoring {
+                let start = sessionStartDate
+                // Una lettura già avviata deve terminare e ripristinare il protocollo UDS.
+                let sample = await Task {
+                    await driver.readOilPressureSample(rpmDefinition: rpm, sessionStart: start)
+                }.value
+                guard !Task.isCancelled, self.driver === driver else { return }
+                ingestBatchSamples([sample], recordToHistory: isRecording)
+                if !isPolling && selectedSymptomFocus == "oil_pressure" { runSymptomAnalysis() }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            if !Task.isCancelled { stopOilPressureMonitoring() }
+        }
+    }
+
+    private func stopOilPressureMonitoring() {
+        if isMonitoringOilPressure && !isPolling { isRecording = false }
+        isMonitoringOilPressure = false
+        oilPressureTask?.cancel()
+        oilPressureTask = nil
     }
 
     /// Analizza in sola lettura un backup esadecimale PROXI (157–260 byte) senza alcuna scrittura sul veicolo.
@@ -845,41 +1033,37 @@ final class AppViewModel: ObservableObject {
                 latestMap[id] = val
             }
         }
-        var koeoMap: [String: Double] = [:]
-        for sample in sampleHistory where sample.elapsedSec <= 0.5 {
-            if let val = sample.value, koeoMap[sample.parameterId] == nil {
-                koeoMap[sample.parameterId] = val
-            }
-        }
-        pairedComparisons = PairedSignalEvaluator.evaluateAll(samplesByParamId: lastValidSamples)
+        let evaluatedAt = activeReplayTemplate != nil ? lastAttemptSamples.values.map(\.timestamp).max() ?? Date() : Date()
+        pairedComparisons = PairedSignalEvaluator.evaluateAll(samplesByParamId: lastAttemptSamples, at: evaluatedAt)
         activeSymptomAnalyses = SymptomDiagnosticEngine.analyze(
             variantId: activeReplayTemplate?.vehicleProfile.variantId ?? selectedVariantId,
             verifiedCalibrationVariantId: calibrationVerification.verifiedVariantId,
             dtcs: dtcs,
             latestValues: latestMap,
-            koeoValues: koeoMap,
             pairedComparisons: pairedComparisons,
-            koeoZero: koeoDPFZero,
-            symptomFocus: selectedSymptomFocus
+            koeoZero: activeReplayTemplate == nil ? koeoDPFZero : nil,
+            symptomFocus: selectedSymptomFocus,
+            latestSamples: lastAttemptSamples,
+            evaluatedAt: evaluatedAt,
+            postRegenCapture: postRegenCapture
         )
         healthReport = VehicleHealthEvaluator.evaluate(
             latestValues: latestMap,
-            koeoValues: koeoMap,
             dtcs: dtcs,
             ecuStates: stack.ecuStates,
             pairedComparisons: pairedComparisons,
-            koeoZero: koeoDPFZero
+            koeoZero: activeReplayTemplate == nil ? koeoDPFZero : nil
         )
-        thermalCooldown = ThermalShutdownAdvisor.evaluate(values: latestMap, isRegenerating: dpfRegenSnapshot.isRegenerating)
     }
 
     private func updateDPFRegenAndThermalState(at date: Date, addMarkerOnTransition: Bool) {
-        var latestMap: [String: Double] = [:]
-        for (id, sample) in lastValidSamples {
-            if let val = sample.value { latestMap[id] = val }
-        }
-        let res = dpfRegenMonitor.update(values: latestMap, at: date)
+        let sampledAt = activeReplayTemplate != nil ? lastAttemptSamples.values.map(\.timestamp).max() ?? Date() : date
+        let res = dpfRegenMonitor.update(samplesByParamId: lastAttemptSamples, at: date, sampledAt: sampledAt)
         self.dpfRegenSnapshot = res.snapshot
+        self.postRegenCapture = dpfRegenMonitor.postRegenCapture
+        let latestMap = lastAttemptSamples.compactMapValues {
+            DiagnosticComparisonContext.isRecent($0, at: sampledAt) ? $0.value : nil
+        }
         self.thermalCooldown = ThermalShutdownAdvisor.evaluate(values: latestMap, isRegenerating: res.snapshot.isRegenerating)
 
         if let ev = res.event {
@@ -909,8 +1093,7 @@ final class AppViewModel: ObservableObject {
             bodyIt: "Non spegnere il motore se possibile. T.DPF 615 °C · Avanzamento 45% (simulata).",
             voicePromptIt: "Prova avviso vocale: rigenerazione filtro antiparticolato avviata.",
             progressPct: 45,
-            dpfTempUpC: 615,
-            sootGrams: 11.2
+            dpfTempUpC: 615
         )
         Task {
             _ = await IOSRegenNotificationManager.shared.requestAuthorizationIfNeeded()
@@ -1094,42 +1277,38 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    func exportURLs(for session: RecordedSession) -> [URL] {
-        guard let params = catalog?.parameters else { return [] }
+    func exportURLs(for session: RecordedSession, ai: Bool = false) async throws -> [URL] {
+        guard let params = catalog?.parameters else { throw CocoaError(.fileReadUnknown) }
         let byId = Dictionary(uniqueKeysWithValues: params.map { ($0.id, $0) })
-        let csv = ReportExporter.exportCSV(session: session, parametersById: byId, redactPersonalData: redactExports)
-        let md = ReportExporter.exportMarkdownReport(session: session, parametersById: byId, redactPersonalData: redactExports)
-        let tmp = FileManager.default.temporaryDirectory
-        let csvURL = tmp.appendingPathComponent("stelvio_campioni_\(session.id.prefix(8)).csv")
-        let mdURL = tmp.appendingPathComponent("stelvio_report_\(session.id.prefix(8)).md")
-        try? csv.write(to: csvURL, atomically: true, encoding: .utf8)
-        try? md.write(to: mdURL, atomically: true, encoding: .utf8)
-        return [mdURL, csvURL]
-    }
-
-    func exportAIURLs(for session: RecordedSession) -> [URL] {
-        guard let params = catalog?.parameters else { return [] }
-        let byId = Dictionary(uniqueKeysWithValues: params.map { ($0.id, $0) })
-        let llmsMd = LLMDiagnosticExporter.exportLLMsContextMarkdown(
-            session: session,
-            parametersById: byId,
-            busTiming: busTimingSnapshot,
-            healthReport: session.healthReport ?? healthReport,
-            redactPersonalData: redactExports
-        )
-        let aiJSON = LLMDiagnosticExporter.exportStructuredAIJSON(
-            session: session,
-            parametersById: byId,
-            busTiming: busTimingSnapshot,
-            healthReport: session.healthReport ?? healthReport,
-            redactPersonalData: redactExports
-        )
-        let tmp = FileManager.default.temporaryDirectory
-        let llmsURL = tmp.appendingPathComponent("stelvio_llms_\(session.id.prefix(8)).txt")
-        let jsonURL = tmp.appendingPathComponent("stelvio_ai_context_\(session.id.prefix(8)).json")
-        try? llmsMd.write(to: llmsURL, atomically: true, encoding: .utf8)
-        try? aiJSON.write(to: jsonURL, atomically: true, encoding: .utf8)
-        return [llmsURL, jsonURL]
+        let redact = redactExports
+        let timing = busTimingSnapshot
+        let health = session.healthReport ?? healthReport
+        return try await Task.detached(priority: .userInitiated) {
+            let id = session.id.prefix(8)
+            let files: [(name: String, content: String)]
+            if ai {
+                files = [
+                    ("stelvio_llms_\(id).txt", LLMDiagnosticExporter.exportLLMsContextMarkdown(
+                        session: session, parametersById: byId, busTiming: timing, healthReport: health, redactPersonalData: redact
+                    )),
+                    ("stelvio_ai_context_\(id).json", LLMDiagnosticExporter.exportStructuredAIJSON(
+                        session: session, parametersById: byId, busTiming: timing, healthReport: health, redactPersonalData: redact
+                    ))
+                ]
+            } else {
+                files = [
+                    ("stelvio_campioni_\(id).csv", ReportExporter.exportCSV(session: session, parametersById: byId, redactPersonalData: redact)),
+                    ("stelvio_report_\(id).md", ReportExporter.exportMarkdownReport(session: session, parametersById: byId, redactPersonalData: redact))
+                ]
+            }
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            return try files.map { file in
+                let url = directory.appendingPathComponent(file.name)
+                try file.content.write(to: url, atomically: true, encoding: .utf8)
+                return url
+            }
+        }.value
     }
 
     func copyCurrentSessionLLMsToClipboard() {

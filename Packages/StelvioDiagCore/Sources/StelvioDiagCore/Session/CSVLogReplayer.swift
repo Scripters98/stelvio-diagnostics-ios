@@ -8,12 +8,16 @@ public enum CSVLogReplayer {
         public let parameterId: String
         public let rawHex: String
         public let latencyMs: Double
+        public let timestamp: Date?
+        public let isStale: Bool
 
-        public init(elapsedSec: Double, parameterId: String, rawHex: String, latencyMs: Double) {
+        public init(elapsedSec: Double, parameterId: String, rawHex: String, latencyMs: Double, timestamp: Date? = nil, isStale: Bool = false) {
             self.elapsedSec = elapsedSec
-            self.parameterId = parameterId
+            self.parameterId = DPFDiagnosticSignals.currentParameterID(parameterId)
             self.rawHex = rawHex
             self.latencyMs = latencyMs
+            self.timestamp = timestamp
+            self.isStale = isStale
         }
     }
 
@@ -25,6 +29,7 @@ public enum CSVLogReplayer {
         public let finalDPFSnapshot: DPFRegenSnapshot
         public let regenEvents: [DPFRegenNotificationEvent]
         public let healthReport: VehicleHealthReport
+        public let postRegenCapture: DPFPostRegenCapture?
         public let pairedComparisons: [PairedSignalComparison]
     }
 
@@ -53,9 +58,18 @@ public enum CSVLogReplayer {
             let pid = cols[pIdx]
             let rawHex = cols[rIdx]
             let lat = Double(cols[lIdx]) ?? 0
-            entries.append(RawLogEntry(elapsedSec: elapsed, parameterId: pid, rawHex: rawHex, latencyMs: lat))
+            let state = headerCols.firstIndex(of: "value_state").flatMap { cols.indices.contains($0) ? cols[$0] : nil }
+            entries.append(RawLogEntry(elapsedSec: elapsed, parameterId: pid, rawHex: rawHex, latencyMs: lat,
+                                       timestamp: timestamp(in: cols, header: headerCols), isStale: state == "PRECEDENTE_SCADUTO"))
         }
         return entries
+    }
+
+    private static func timestamp(in columns: [String], header: [String]) -> Date? {
+        guard let index = header.firstIndex(of: "timestamp_utc"), columns.indices.contains(index) else { return nil }
+        let text = columns[index]
+        return (try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+            ?? (try? Date(text, strategy: .iso8601))
     }
 
     /// Riproduce i valori numerici già presenti nella colonna `value` di un CSV (utile per verificare il comportamento della macchina a stati DPF su valori registrati come `0.5158%` a `122.46 °C`).
@@ -65,10 +79,10 @@ public enum CSVLogReplayer {
     ) -> (finalSnapshot: DPFRegenSnapshot, events: [DPFRegenNotificationEvent]) {
         let lines = csvText.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: true)
         var headerCols: [String] = []
-        var latestValues: [String: Double] = [:]
+        var samples: [String: SamplePoint] = [:]
         var monitor = DPFRegenMonitor()
         var events: [DPFRegenNotificationEvent] = []
-        var lastElapsed: Double = 0
+        var lastDate = baseDate
 
         for rawLine in lines {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
@@ -84,15 +98,30 @@ public enum CSVLogReplayer {
                   cols.count > max(tIdx, max(pIdx, vIdx)) else {
                 continue
             }
-            guard let val = Double(cols[vIdx]), let elapsed = Double(cols[tIdx]) else { continue }
-            lastElapsed = elapsed
-            latestValues[cols[pIdx]] = val
-            let res = monitor.update(values: latestValues, at: baseDate.addingTimeInterval(elapsed), maxAcquisitionGapSec: 120.0)
+            guard let elapsed = Double(cols[tIdx]), elapsed.isFinite else { continue }
+            let date = timestamp(in: cols, header: headerCols) ?? baseDate.addingTimeInterval(elapsed)
+            lastDate = date
+            let id = DPFDiagnosticSignals.currentParameterID(cols[pIdx])
+            let raw = headerCols.firstIndex(of: "raw_hex").flatMap { cols.indices.contains($0) ? cols[$0] : nil } ?? ""
+            let state = headerCols.firstIndex(of: "value_state").flatMap { cols.indices.contains($0) ? cols[$0] : nil }
+            let value: Double?
+            if state == "PRECEDENTE_SCADUTO" || state == "DATO_ASSENTE" {
+                value = nil
+            } else if id == DPFDiagnosticSignals.payload18AA {
+                value = DPFDiagnosticSignals.leadingWord18AA(rawHex: raw).map(Double.init)
+            } else {
+                value = Double(cols[vIdx])
+            }
+            samples[id] = SamplePoint(
+                parameterId: id, timestamp: date, elapsedSec: elapsed, value: value, rawHex: raw,
+                latencyMs: 0, freshness: value == nil ? .missing(reasonIt: "Lettura non valida nel CSV") : .fresh
+            )
+            let res = monitor.update(samplesByParamId: samples, at: date, sampledAt: date, maxAcquisitionGapSec: 120)
             if let ev = res.event {
                 events.append(ev)
             }
         }
-        let finalSnap = monitor.update(values: latestValues, at: baseDate.addingTimeInterval(lastElapsed), maxAcquisitionGapSec: 120.0).snapshot
+        let finalSnap = monitor.update(samplesByParamId: samples, at: lastDate, sampledAt: lastDate, maxAcquisitionGapSec: 120).snapshot
         return (finalSnap, events)
     }
 
@@ -111,31 +140,61 @@ public enum CSVLogReplayer {
         var validatedSamples: [SamplePoint] = []
         var lastValidByParam: [String: SamplePoint] = [:]
         var latestValues: [String: Double] = [:]
-        var koeoValues: [String: Double] = [:]
+        var lastAttemptByParam: [String: SamplePoint] = [:]
         var healthByParam: [String: ChannelHealth] = [:]
         var traces: [OBDRequestTrace] = []
         var dpfMonitor = DPFRegenMonitor()
         var regenEvents: [DPFRegenNotificationEvent] = []
 
         for entry in entries {
+            let ts = entry.timestamp ?? baseDate.addingTimeInterval(entry.elapsedSec)
+            if entry.parameterId == OilPressureCAN.parameterId {
+                let sample = OilPressureCAN.sample(
+                    rawHex: entry.rawHex, timestamp: ts, elapsedSec: entry.elapsedSec,
+                    latencyMs: entry.latencyMs, isStale: entry.isStale
+                )
+                validatedSamples.append(sample)
+                if sample.value != nil { lastValidByParam[sample.parameterId] = sample }
+                continue
+            }
             guard let param = paramsById[entry.parameterId] else { continue }
-            let ts = baseDate.addingTimeInterval(entry.elapsedSec)
+            let firstNewSample = validatedSamples.count
+            defer {
+                let recorded = validatedSamples[firstNewSample...]
+                for sample in recorded { lastAttemptByParam[sample.parameterId] = sample }
+                if !recorded.contains(where: { $0.parameterId == param.id }) {
+                    lastAttemptByParam.removeValue(forKey: param.id)
+                }
+                let result = dpfMonitor.update(samplesByParamId: lastAttemptByParam, at: ts, sampledAt: ts, maxAcquisitionGapSec: 60)
+                if let event = result.event { regenEvents.append(event) }
+            }
+
+
+            if entry.isStale {
+                validatedSamples.append(SamplePoint(parameterId: param.id, timestamp: ts, elapsedSec: entry.elapsedSec, value: nil, rawHex: entry.rawHex, latencyMs: entry.latencyMs, freshness: .missing(reasonIt: "Campione storico scaduto")))
+                continue
+            }
 
             if param.serviceHex.uppercased() == "CALC" {
                 var h = healthByParam[param.id] ?? ChannelHealth(parameterId: param.id)
                 if h.sessionStartDate == nil { h.sessionStartDate = baseDate }
                 h.totalRequests += 1
-                if let computed = AppCalculatedEvaluator.evaluate(definitionId: param.id, valuesByParamId: latestValues) {
+                let power = param.id == "calc_power_cv"
+                    ? AppCalculatedEvaluator.estimatePower(samplesByParamId: lastAttemptByParam, at: ts) : nil
+                let value = param.id == "calc_power_cv"
+                    ? power?.value : AppCalculatedEvaluator.evaluate(definitionId: param.id, valuesByParamId: latestValues)
+                if let computed = value {
                     h.recordValidSample(value: computed, rawHex: "CALC", rawInt: nil, at: ts, latencyMs: 0)
                     healthByParam[param.id] = h
                     latestValues[param.id] = computed
-                    let sp = SamplePoint(parameterId: param.id, timestamp: ts, elapsedSec: entry.elapsedSec, value: computed, rawHex: "CALC", requestedCommandHex: "CALC", latencyMs: 0, freshness: .fresh, attemptStatus: .valid)
+                    let sp = SamplePoint(parameterId: param.id, timestamp: ts, elapsedSec: entry.elapsedSec, value: computed, rawHex: "CALC", requestedCommandHex: "CALC", latencyMs: 0, freshness: .fresh, attemptStatus: .valid, comparisonContext: power?.context)
                     lastValidByParam[param.id] = sp
                     validatedSamples.append(sp)
                 } else {
                     let st = ReadAttemptStatus.decodeFailed(reasonIt: "Canali sorgente non disponibili")
                     h.recordFailedAttempt(status: st, rawHex: "", at: ts)
                     healthByParam[param.id] = h
+                    validatedSamples.append(SamplePoint(parameterId: param.id, timestamp: ts, elapsedSec: entry.elapsedSec, value: nil, rawHex: "CALC", requestedCommandHex: "CALC", latencyMs: 0, freshness: .missing(reasonIt: st.explanationIt), attemptStatus: st, comparisonContext: power?.context))
                 }
                 continue
             }
@@ -177,9 +236,6 @@ public enum CSVLogReplayer {
                 h.recordValidSample(value: val, rawHex: rawHex, rawInt: rawInt, at: ts, latencyMs: entry.latencyMs)
                 healthByParam[param.id] = h
                 latestValues[param.id] = val
-                if (latestValues["ecm_rpm"] ?? latestValues["obd_rpm_010c"] ?? 800) < 50 {
-                    koeoValues[param.id] = val
-                }
                 let sp = SamplePoint(parameterId: param.id, timestamp: ts, elapsedSec: entry.elapsedSec, value: val, rawHex: rawHex, rawInteger: rawInt, requestedCommandHex: param.requestHexCommand, sourceHeader: msg.canSourceHeader, latencyMs: entry.latencyMs, freshness: .fresh, attemptStatus: .valid)
                 lastValidByParam[param.id] = sp
                 traces.append(OBDRequestTrace(parameterId: param.id, ecu: param.ecu, canRequestHeader: param.canRequestHeader, expectedResponseHeader: param.canResponseHeader, actualResponseHeader: msg.canSourceHeader, requestedCommandHex: param.requestHexCommand, timestamp: ts, elapsedSec: entry.elapsedSec, latencyMs: entry.latencyMs, rawResponseText: trimmedRaw, rawPayloadHex: rawHex, rawInteger: rawInt, decodedValue: val, status: .valid))
@@ -247,18 +303,13 @@ public enum CSVLogReplayer {
                 validatedSamples.append(SamplePoint(parameterId: param.id, timestamp: ts, elapsedSec: entry.elapsedSec, value: nil, rawHex: rawHex, requestedCommandHex: param.requestHexCommand, sourceHeader: msg.canSourceHeader, latencyMs: entry.latencyMs, freshness: .missing(reasonIt: st.explanationIt), attemptStatus: st))
             }
 
-            let dpfRes = dpfMonitor.update(values: latestValues, at: ts, maxAcquisitionGapSec: 60.0)
-            if let ev = dpfRes.event {
-                regenEvents.append(ev)
-            }
         }
 
-        let endTs = baseDate.addingTimeInterval(entries.last?.elapsedSec ?? 0)
-        let finalSnap = dpfMonitor.update(values: latestValues, at: endTs, maxAcquisitionGapSec: 60.0).snapshot
-        let pairs = PairedSignalEvaluator.evaluateAll(samplesByParamId: lastValidByParam)
+        let endTs = entries.last.map { $0.timestamp ?? baseDate.addingTimeInterval($0.elapsedSec) } ?? baseDate
+        let finalSnap = dpfMonitor.update(samplesByParamId: lastAttemptByParam, at: endTs, sampledAt: endTs, maxAcquisitionGapSec: 60).snapshot
+        let pairs = PairedSignalEvaluator.evaluateAll(samplesByParamId: lastAttemptByParam, at: endTs)
         let health = VehicleHealthEvaluator.evaluate(
             latestValues: latestValues,
-            koeoValues: koeoValues,
             dtcs: dtcs,
             ecuStates: ecuStates,
             pairedComparisons: pairs
@@ -271,6 +322,7 @@ public enum CSVLogReplayer {
             finalDPFSnapshot: finalSnap,
             regenEvents: regenEvents,
             healthReport: health,
+            postRegenCapture: dpfMonitor.postRegenCapture,
             pairedComparisons: pairs
         )
     }

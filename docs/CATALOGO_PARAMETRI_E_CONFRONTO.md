@@ -27,16 +27,32 @@
 | `ecm_inj_corr_1..4` | Correzioni iniettori cilindri 1–4 | ECM (`18DA10F1`) | `$22 3800..3803` | 2B sint BE | `raw * 0.01` | `mm³/ciclo` | **Stima ECU** | Prova rifiuto iniettori con burette + prova compressione |
 | `ecm_egr_target` | Valvola EGR obiettivo | ECM (`18DA10F1`) | `$22 189B` | 2B uint BE | `(raw - 32767) * 100 / 32767` | `%` | **Obiettivo comandato** | — |
 | `ecm_egr_measured` | Valvola EGR posizione rilevata | ECM (`18DA10F1`) | `$22 189C` | 2B uint BE | `(raw - 32767) * 100 / 32767` | `%` | Sensore posizione EGR | Ispezione meccanica battuta/tenuta valvola EGR |
-| `ecm_dpf_diff_pressure` | Pressione differenziale DPF | ECM (`18DA10F1`) | `$22 18E2` | 2B sint BE | `raw * 1.0` | `mbar` | Sensore ΔP scarico | Manometro differenziale esterno + ispezione condensa/tubi |
+| `ecm_dpf_diff_pressure` | Pressione differenziale DPF | ECM (`18DA10F1`) | `$22 18E2` | 2 byte unsigned BE | `raw - 32768` (conversione app) | `mbar` | Lettura dalla RAM sensore `0xB0000C02` sul 10SW043727 | Validare scala e zero con manometro a portata comparabile |
 | `ecm_dpf_clogging_pct` | Percentuale intasamento DPF | ECM (`18DA10F1`) | `$22 18E4` | 2B uint BE | `raw * 1000 / 65535` | `%` | **Stima ECU** | Dipende da ramo modello + ramo ΔP |
-| `ecm_dpf_soot_grams` | Fuliggine stimata DPF | ECM (`18DA10F1`) | `$22 18AA` | 12B multi-frame (`byte 0..1`) | `raw * 0.1` | `g` | **Stima ECU** | Peso/lavaggio fisico DPF a banco per massa ceneri |
+| `ecm_dpf_18aa_payload` | Istogramma diagnostico | ECM (`18DA10F1`) | `$22 18AA` | 12 byte multi-frame | 2 byte UInt16 BE e 10 quote intere | min, % per classe | Formato e calcolo verificati sul 10SW043727 | Identificare il significato delle classi |
+| `ecm_dpf_uds_status_18e5` | Stato UDS DPF grezzo | ECM (`18DA10F1`) | `$22 18E5` | 1 byte, 7 bit utili | `raw` | — | `RAM[0xB0003989] & 0x7F` sul 10SW043727 | Acquisire con il CAN `0x5AE` per verificare la corrispondenza degli stati |
 | `ecm_dpf_regen_progress` | Avanzamento rigenerazione DPF | ECM (`18DA10F1`) | `$22 380B` | 2B uint BE | `raw * 100 / 65535` | `%` | Stato ECU | — |
 | `ecm_dpf_km_since_regen` | Distanza da ultima rigenerazione | ECM (`18DA10F1`) | `$22 3807` | 3B uint BE | `raw * 0.1` | `km` | Contatore ECU | — |
 | `ecm_dpf_km_replacement` | Distanza da ultima sostituzione DPF | ECM (`18DA10F1`) | `$22 3806` | 2B uint BE | `raw * 10` | `km` | Contatore EEPROM | Se azzerato su DPF usato spiega falsi intasamenti |
-| `ecm_oil_pressure_switch` | Switch pressione olio | ECM (`18DA10F1`) | `$22 194D` | 1B uint | `raw` | `stato` | Switch binario olio | **Manometro meccanico obbligatorio** (no sensore lineare su E6b) |
+| `ecm_oil_pressure_switch` | Stato pressione olio | ECM (`18DA10F1`) | `$22 194D` | 1B uint | `raw` | stato | Stato UDS da `0xB0003202` sul 10SW043727 | Pressione numerica via CAN `0x4B2` |
+| `c1_oil_pressure_04b2` | Pressione olio trasmessa dalla ECU | C1-CAN | `0x4B2` in ascolto passivo | Byte 0 bit 0 e byte 1 bit 7–1 | `(((B0 & 1) << 7) \| (B1 >> 1)) / 10` | bar | Sensore pressione ECU su scambiatore con rami di sostituzione nel firmware | Manometro alle stesse condizioni di giri e temperatura olio |
 | `ecm_oil_pump_stage` | Stadio pompa olio variabile | ECM (`18DA10F1`) | `$22 194F` | 1B uint | `raw` | `stadio` | Comando solenoide | Manometro meccanico olio a freddo e a 100 °C |
 
 ---
+
+### Provenienza di `2218AA`
+
+Sul `10SW043727` la routine a offset `0x26B760` genera un impulso quando l’accumulatore di tempo raggiunge 1.000.000 µs. Il tratto `0x26B96C–0x26B9D6` incrementa il totale e una delle dieci classi e calcola le quote come `10000 × conteggio_classe / totale`. La routine UDS a `0x2E93C0` serializza i 16 bit bassi di `totale / 60` in big-endian e divide le quote per 100. Per il frame `62 18 AA 01 52 00 00 01 0E 32 00 09 05 00 11` il risultato è 338 minuti e le quote 0, 0, 1, 14, 50, 0, 9, 5, 0 e 17%.
+
+La tabella per Giulia 2.2 MY2016 etichetta lo stesso campo a due byte come particolato in g e usa `256 × A + B`. BACCAble riporta letture anomale e prova una diversa interpretazione. Il disassemblato del firmware G142 risolve il significato del campo per questa versione. Il DID è un identificatore sul filo. Gli offset ROM e la semantica si verificano per versione software. [CSV Giulia/Stelvio](https://github.com/danardi78/Alfaromeo-Giulia-Stelvio-PIDs/blob/d9139c20ce623bcdc3ecf3987ecb7c537265a8f8/custompids.csv#L42) · [BACCAble](https://github.com/gaucho1978/BACCAble/blob/495d72a6e00bc57eb1a6eeebb835b53f158a4cf6/firmware/ledsStripController/Core/Src/uds_parameters.c#L146)
+
+Il calcolo di `2218E4` a `0x18B53C–0x18B594` normalizza una delle due variabili interne in RAM `0xB00017FA` e `0xB0001804`, o il loro massimo, usando il riferimento `0xB00017F6`. La mappa UDS del G142 conferma la pubblicazione del risultato mediante `0xB0001852`. Le tre variabili sorgente sono assenti dalle associazioni dirette DID↔RAM. Il percorso per leggere la massa in grammi resta da identificare.
+
+### Confronto con GiuliaAndStelvioDPFMonitor
+
+- `2218E4`, `22380B`, `2218A4`, `223807` e `2218DE` concordano per lunghezza e conversione. Il monitor usa `22380B > 0,1%` tra gli indizi di avvio. Il replay della sessione 772B5C88 mostra `0,52%` a `122,46 °C` e post-iniezione nulla. Per l’avviso l’app richiede più segnali coerenti. [Monitor DPF, logica e definizioni](https://github.com/dixtone/GiuliaAndStelvioDPFMonitor/blob/2214237a03719d8721851451f9f43841db5aebea/src/myApplication.cpp#L642)
+- Il monitor legge `010C` per inizializzare il flusso. Nel profilo DPF dedicato l’app legge `010C` a ogni ciclo e verifica che racchiuda la lettura della ΔP per registrare uno zero KOEO. [Monitor DPF, lettura RPM](https://github.com/dixtone/GiuliaAndStelvioDPFMonitor/blob/2214237a03719d8721851451f9f43841db5aebea/src/myApplication.cpp#L393)
+- Per `2218E2` il monitor usa `raw − 32767`, il catalogo Giulia usa il solo byte basso e la nostra acquisizione riporta `80 03` e `80 07`. Con la conversione corrente corrispondono a 3 e 7 mbar. Per distinguere le formule sullo zero servono una misura a motore spento verificato e il confronto con un manometro. [Monitor DPF, ΔP](https://github.com/dixtone/GiuliaAndStelvioDPFMonitor/blob/2214237a03719d8721851451f9f43841db5aebea/src/myApplication.cpp#L675) · [Catalogo Giulia/Stelvio](https://github.com/danardi78/Alfaromeo-Giulia-Stelvio-PIDs/blob/d9139c20ce623bcdc3ecf3987ecb7c537265a8f8/custompids.csv#L133)
 
 ## 2. Confronto con Strumento di Riferimento (Modalità Replay su Frame Noti)
 
@@ -49,7 +65,7 @@
 | Boost Misurato (`22195A`) | `mbar` / `bar` | `mbar abs` (`bar rel` allineato) | `1000 mbar abs` / `0.00 bar rel` (`0x83E8`) | `± 2 mbar` (pressione barometrica letta da `221956`, evitando assunzione fissa `1000 mbar`) | `0.00 mbar` rispetto a `P_atm = 1000 mbar` | `~25–45 ms` |
 | Pressione Rail (`221947`) | `bar` | `bar` | `320.0 bar` (`0x1900`) | `± 0.05 bar` (`1 LSB`) | `0.00 bar` | `~25–45 ms` |
 | Correzione Iniettore 2 (`223801`) | `mm³/ciclo` | `mm³/ciclo` | `-0.35` (`0xFFDD`) | `± 0.01 mm³/ciclo` | `0.00 mm³/ciclo` | `~25–45 ms` |
-| ΔP DPF (`2218E2`) | `mbar` (`hPa`) | `mbar` | `13 mbar` KOEO (`0x000D`), `24 mbar` minimo (`0x0018`) | `± 1 mbar` (Int16 per gestire valori negativi `-1..-5 mbar`) | `0.0 mbar` (`custompids.csv` tronco a 1 byte `B` divergente sopra 127 mbar; corretto in app a 2B Int16) | `~25–45 ms` |
+| ΔP DPF (`2218E2`) | `mbar` (`hPa`) | `mbar` | `80 03` → `3 mbar`, `80 07` → `7 mbar` nella conversione app | 1 mbar per passo secondo la conversione pubblica | +1 mbar con il diverso offset del monitor dixtone. Verifica fisica in attesa | `~25–45 ms` |
 ---
 
 ## 3. Ottimizzazione BLE/ELM327 e Confronto Funzione-per-Funzione con AlfaOBD

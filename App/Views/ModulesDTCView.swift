@@ -156,7 +156,7 @@ struct ModulesDTCView: View {
                     }
                     .buttonStyle(.bordered)
                     .font(.caption)
-                    .disabled(!viewModel.sessionReady || viewModel.isReadingC1Broadcast)
+                    .disabled(!viewModel.canStartOilPressureMonitoring || viewModel.isMonitoringOilPressure)
 
                     if let status = viewModel.c1BroadcastStatusIt {
                         Text(status)
@@ -165,13 +165,14 @@ struct ModulesDTCView: View {
                     }
 
                     if let bc = viewModel.c1BroadcastSnapshot {
-                        LabeledContent("Pressione Olio (0x4B2)", value: bc.oilPressureBar.map { String(format: "%.1f bar", $0) } ?? "N/D")
+                        LabeledContent("Pressione olio trasmessa (0x4B2)", value: bc.oilPressureBar.map { String(format: "%.1f bar", $0) } ?? "N/D")
                         LabeledContent("Temperatura Olio (0x4B2)", value: bc.oilTemperatureC.map { String(format: "%.0f °C", $0) } ?? "N/D")
-                        LabeledContent("Spia Minima Pressione Olio", value: bc.oilMinWarningActive.map { $0 ? "ATTIVA" : "Spenta" } ?? "N/D")
+                        LabeledContent("Livello minimo olio", value: bc.oilLowLevelActive.map { $0 ? "ATTIVO" : "Spento" } ?? "N/D")
                         LabeledContent("Spia Livello Olio Eccessivo", value: bc.oilOverfillWarningActive.map { $0 ? "ATTIVA" : "Spenta" } ?? "N/D")
                         LabeledContent("Stato Nativo DPF/NSC (0x5AE)", value: bc.dpfRegenModeDescriptionIt ?? "N/D")
                         if let raw4B2 = bc.rawFrame04B2Hex {
-                            Text("Frame 0x4B2: \(raw4B2)").font(.caption2.monospaced()).foregroundStyle(.secondary)
+                            Text("Frame 0x4B2 · \((bc.oilCapturedAt ?? bc.capturedAt).formatted(date: .abbreviated, time: .standard)) · \(raw4B2)")
+                                .font(.caption2.monospaced()).foregroundStyle(.secondary)
                         }
                         if let raw5AE = bc.rawFrame05AEHex {
                             Text("Frame 0x5AE: \(raw5AE)").font(.caption2.monospaced()).foregroundStyle(.secondary)

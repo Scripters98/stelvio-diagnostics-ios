@@ -9,7 +9,8 @@ struct LiveTelemetryView: View {
     @State private var marker = ""
 
     private var acquisitionEnabled: Bool {
-        viewModel.sessionReady && !viewModel.scanningDTCs && !viewModel.selectedParameterIds.isEmpty
+        viewModel.sessionReady && !viewModel.scanningDTCs &&
+            (viewModel.isRecordingTrip || !viewModel.selectedParameterIds.isEmpty)
     }
 
     var body: some View {
@@ -52,7 +53,7 @@ struct LiveTelemetryView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
-                    if viewModel.sessionReady {
+                    if viewModel.sessionReady && !viewModel.stack.isReplayMode {
                         Button(action: viewModel.recordGuidedKOEODPFZero) {
                             Label(
                                 viewModel.isRecordingKOEOZero ? "Lettura zero ΔP in corso…" : "Registra Zero ΔP (Motore Spento)",
@@ -63,13 +64,34 @@ struct LiveTelemetryView: View {
                     }
 
                     if let zero = viewModel.koeoDPFZero {
-                        LabeledContent("Offset zero memorizzato", value: String(format: "%+.1f mbar", zero.offsetMbar))
-                            .font(.caption.monospacedDigit())
-                        LabeledContent("Payload grezzo KOEO", value: zero.rawHexSamples.first ?? "-")
-                            .font(.caption2.monospaced())
-                        if let curDP = viewModel.lastValidSamples["ecm_dpf_diff_pressure"]?.value {
-                            LabeledContent("ΔP netto compensato", value: String(format: "%.1f mbar", zero.compensatedDeltaP(from: curDP)))
-                                .font(.caption.bold())
+                        if zero.hasVerifiedEngineOff {
+                            LabeledContent("Offset zero verificato", value: String(format: "%+.1f mbar", zero.offsetMbar))
+                                .font(.caption.monospacedDigit())
+                            LabeledContent("Payload grezzo KOEO", value: zero.rawHexSamples.first ?? "-")
+                                .font(.caption2.monospaced())
+                            if let observations = zero.observations {
+                                Text(observations.map(\.summaryIt).joined(separator: "\n"))
+                                    .font(.caption2.monospacedDigit())
+                            }
+                            if !viewModel.stack.isReplayMode, let pressure = viewModel.lastAttemptSamples["ecm_dpf_diff_pressure"] {
+                                TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                                    let comparison = DiagnosticComparisonContext(
+                                        samples: [pressure],
+                                        rpmSamples: DiagnosticComparisonContext.rpmSamples(in: viewModel.lastAttemptSamples),
+                                        evaluatedAt: timeline.date
+                                    )
+                                    if comparison.engine.state != .unverified,
+                                       DiagnosticComparisonContext.isRecent(pressure, at: timeline.date),
+                                       let current = comparison.samples.first?.value {
+                                        LabeledContent("ΔP netto compensato", value: String(format: "%.1f mbar", zero.compensatedDeltaP(from: current)))
+                                            .font(.caption.bold())
+                                        Text(comparison.summaryIt).font(.caption2.monospacedDigit())
+                                    }
+                                }
+                            }
+                        } else {
+                            Text("Offset precedente · Verifica motore da ripetere.")
+                                .font(.caption)
                         }
                     }
 
@@ -79,20 +101,58 @@ struct LiveTelemetryView: View {
                 }
             }
 
+            OilPressureTelemetry(viewModel: viewModel)
+
+            Section("Registrazione tragitto") {
+                if viewModel.isRecordingTrip {
+                    Button(action: viewModel.finishTripRecording) {
+                        Label(viewModel.isFinishingTrip ? "Conclusione in corso…" : "Termina e salva tragitto",
+                              systemImage: "stop.circle")
+                    }
+                    .disabled(viewModel.isFinishingTrip)
+                    LabeledContent("Campioni acquisiti", value: "\(viewModel.tripSampleCount)")
+                } else {
+                    Button(action: viewModel.startTripRecording) {
+                        Label("Registra tutti i parametri", systemImage: "record.circle")
+                    }
+                    .disabled(!viewModel.canStartTripRecording)
+                    Text("Legge a rotazione i parametri compatibili e salva in Sessioni. Il CSV include data e ora UTC, valore, esito e byte ricevuti.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let status = viewModel.tripStatusIt {
+                    Text(status).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Section("Cattura CAN grezza") {
+                Button(action: viewModel.captureRawCAN) {
+                    Label("Cattura C1-CAN per 20 secondi", systemImage: "waveform.path")
+                }
+                .disabled(!viewModel.canStartTripRecording)
+                if let status = viewModel.rawCANStatusIt {
+                    Text(status).font(.caption).foregroundStyle(.secondary)
+                }
+                if let file = viewModel.rawCANExportURL {
+                    ShareLink(item: file) {
+                        Label("Esporta traccia CAN", systemImage: "square.and.arrow.up")
+                    }
+                }
+            }
+
             if viewModel.sessionReady || !viewModel.sampleHistory.isEmpty {
                 DisclosureGroup(viewModel.isRecording ? "Registrazione in corso" : "Registrazione") {
-                    if viewModel.sessionReady {
+                    if viewModel.sessionReady && !viewModel.isRecordingTrip {
                         Button(action: viewModel.toggleRecording) {
                             Label(viewModel.isRecording ? "Termina registrazione" : "Registra campioni",
                                   systemImage: viewModel.isRecording ? "stop.circle" : "record.circle")
-                        }.disabled(!acquisitionEnabled)
+                        }.disabled(!acquisitionEnabled && !viewModel.isMonitoringOilPressure)
                     }
                     if viewModel.isRecording {
                         TextField("Nota di misura", text: $marker)
                         Button("Aggiungi marcatore") { viewModel.addMarker(label: marker); marker = "" }
                             .disabled(marker.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
-                    if !viewModel.sampleHistory.isEmpty {
+                    if !viewModel.sampleHistory.isEmpty && !viewModel.isRecordingTrip {
                         Button("Salva sessione (\(viewModel.sampleHistory.count) campioni)", action: viewModel.saveCurrentSession)
                         if let message = viewModel.saveStatus { Text(message).font(.footnote).foregroundStyle(.secondary) }
                     }
@@ -100,21 +160,26 @@ struct LiveTelemetryView: View {
             }
 
             if !viewModel.pairedComparisons.isEmpty {
-                DisclosureGroup("Coppie sincrone (MAP · Rail · MAF)") {
-                    ForEach(viewModel.pairedComparisons) { pair in
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack {
-                                Text(pair.titleIt).font(.caption.bold())
-                                Spacer()
-                                Text(pair.status.rawValue)
-                                    .font(.caption2.bold())
-                                    .foregroundStyle(pair.status == .aligned ? .green : .orange)
+                DisclosureGroup("Confronti tra campioni") {
+                    TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                        let comparisons = viewModel.isPolling && !viewModel.stack.isReplayMode
+                            ? PairedSignalEvaluator.evaluateAll(samplesByParamId: viewModel.lastAttemptSamples, at: timeline.date)
+                            : viewModel.pairedComparisons
+                        ForEach(comparisons) { pair in
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text(pair.titleIt).font(.caption.bold())
+                                    Spacer()
+                                    Text(pair.status.rawValue)
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(pair.status == .aligned ? .green : .orange)
+                                }
+                                Text(pair.summaryWithContextIt)
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
                             }
-                            Text(pair.summaryIt)
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                            .padding(.vertical, 2)
                         }
-                        .padding(.vertical, 2)
                     }
                 }
             }
@@ -145,7 +210,7 @@ struct LiveTelemetryView: View {
 
             if !viewModel.latestSamples.isEmpty || viewModel.isPolling || !viewModel.channelHealth.isEmpty {
                 Section(viewModel.stack.isReplayMode || viewModel.activeReplayTemplate != nil ? "Valori del replay" : (viewModel.isPolling ? "Lettura in corso" : "Ultima lettura")) {
-                    ForEach(viewModel.selectedParameters) { p in
+                    ForEach(viewModel.displayedParameters) { p in
                         NavigationLink {
                             ParameterReadingView(viewModel: viewModel, parameter: p)
                         } label: {
@@ -155,7 +220,7 @@ struct LiveTelemetryView: View {
                                 lastAttempt: viewModel.lastAttemptSamples[p.id],
                                 health: viewModel.channelHealth[p.id],
                                 threshold: viewModel.busTimingSnapshot?.dynamicStaleThresholdSec ?? 3.5,
-                                isSelected: viewModel.selectedParameterIds.contains(p.id),
+                                isSelected: viewModel.isRecordingTrip || viewModel.selectedParameterIds.contains(p.id),
                                 live: viewModel.isPolling && !viewModel.stack.isReplayMode
                             )
                         }
@@ -167,6 +232,73 @@ struct LiveTelemetryView: View {
         }
         .navigationTitle("Misure")
         .sheet(isPresented: $choosing) { ParameterPickerView(viewModel: viewModel) }
+    }
+}
+
+private struct OilPressureTelemetry: View {
+    @ObservedObject var viewModel: AppViewModel
+
+    var body: some View {
+        Section("Pressione olio motore") {
+            Button(action: viewModel.toggleOilPressureMonitoring) {
+                Label(
+                    viewModel.isMonitoringOilPressure ? "Ferma lettura pressione olio" : "Leggi pressione olio",
+                    systemImage: viewModel.isMonitoringOilPressure ? "pause.circle" : "oilcan"
+                )
+            }
+            .disabled(!viewModel.isMonitoringOilPressure && !viewModel.canStartOilPressureMonitoring)
+            .accessibilityIdentifier("monitorOilPressure")
+
+            TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                let id = OilPressureCAN.parameterId
+                let last = viewModel.lastValidSamples[id]
+                let attempt = viewModel.lastAttemptSamples[id]
+                VStack(alignment: .leading, spacing: 5) {
+                    if let last, let bar = last.value {
+                        let age = max(0, timeline.date.timeIntervalSince(last.timestamp))
+                        let current = (viewModel.isMonitoringOilPressure || viewModel.isRecordingTrip) &&
+                            age <= 3 && attempt?.value != nil
+                        LabeledContent(current ? "Pressione trasmessa" : "Ultima pressione ricevuta",
+                                       value: String(format: "%.1f bar", bar))
+                            .font(.headline.monospacedDigit())
+                            .foregroundStyle(current ? Color.primary : Color.secondary)
+                        let state = viewModel.stack.isReplayMode ? "Replay" : (current ? "Recente" : "Precedente")
+                        Text(String(format: "%@ · CAN 0x4B2 · %.1f s fa", state, age))
+                            .foregroundStyle(.secondary)
+                        Text(last.rawHex).font(.caption2.monospaced()).foregroundStyle(.secondary)
+
+                        if let decoded = C1CANBroadcastDecoder.decode04B2(ISOTPReassembler.parseHexBytes(last.rawHex)) {
+                            LabeledContent("Temperatura olio", value: String(format: "%.0f °C", decoded.oilTempC))
+                        }
+                        if let engine = last.comparisonContext?.engine {
+                            Text(engine.rpm.map { String(format: "SAE 010C dopo il frame · %.0f giri/min", $0) } ?? engine.state.rawValue)
+                                .foregroundStyle(.secondary)
+                            if current && !viewModel.stack.isReplayMode && bar == 0 && engine.state == .running {
+                                Text("0,0 bar trasmessi con motore acceso. Verifica la pressione con un manometro.")
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                    }
+                    if attempt != nil && attempt?.value == nil {
+                        Text("Dato assente · frame CAN 0x4B2 non ricevuto.").foregroundStyle(.secondary)
+                    } else if last == nil {
+                        Text(viewModel.isMonitoringOilPressure ? "In attesa di un frame CAN 0x4B2…" : "Fonte CAN 0x4B2")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.caption)
+            }
+            let recorded = viewModel.sampleHistory.filter { $0.parameterId == OilPressureCAN.parameterId && $0.value != nil }
+            if recorded.count > 1 {
+                Chart(recorded) { sample in
+                    if let pressure = sample.value {
+                        PointMark(x: .value("Secondi", sample.elapsedSec), y: .value("Pressione olio (bar)", pressure))
+                    }
+                }
+                .frame(height: 140)
+                .accessibilityLabel("Pressione olio CAN registrata nel tempo")
+            }
+        }
     }
 }
 
@@ -207,36 +339,51 @@ private struct MetricRow: View {
             if let h = health {
                 let disp = h.displayState(at: now, staleThresholdSec: threshold, isSelectedForPolling: isSelected)
                 VStack(alignment: .trailing, spacing: 2) {
-                    switch disp {
-                    case .validFresh(let val, _, let rawHex, _):
-                        HStack(alignment: .firstTextBaseline, spacing: 3) {
-                            Text(val, format: .number.precision(.fractionLength(0...2))).font(.headline.monospacedDigit())
-                            Text(parameter.unit).font(.caption).foregroundStyle(.secondary)
-                        }.fixedSize()
-                        Text(rawHex.isEmpty || rawHex == "CALC" ? "LIVE" : "LIVE · \(rawHex)")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.green)
+                    if parameter.id == "calc_power_cv", let attempt = lastAttempt,
+                       let comparison = attempt.comparisonContext, attempt.value == nil {
+                        Text("Stima non disponibile").font(.subheadline.weight(.medium)).foregroundStyle(.orange)
+                        Text(comparison.summaryIt).font(.caption2).foregroundStyle(.secondary)
+                    } else {
+                        switch disp {
+                        case .validFresh(let val, _, let rawHex, _):
+                            if parameter.signalKind != .rawDiagnostic {
+                                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                                    Text(val, format: .number.precision(.fractionLength(0...2))).font(.headline.monospacedDigit())
+                                    Text(parameter.unit).font(.caption).foregroundStyle(.secondary)
+                                }.fixedSize()
+                            }
+                            Text(rawHex.isEmpty || rawHex == "CALC" ? "LIVE" : "LIVE · \(rawHex)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.green)
 
-                    case .staleLastValid(let val, let age, _, _, let fail):
-                        HStack(alignment: .firstTextBaseline, spacing: 3) {
-                            Text(val, format: .number.precision(.fractionLength(0...2)))
-                                .font(.headline.monospacedDigit())
+                        case .staleLastValid(let val, let age, let rawHex, _, let fail):
+                            if parameter.signalKind == .rawDiagnostic {
+                                Text(rawHex).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                            } else {
+                                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                                    Text(val, format: .number.precision(.fractionLength(0...2)))
+                                        .font(.headline.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                    Text(parameter.unit).font(.caption).foregroundStyle(.secondary)
+                                }.fixedSize()
+                            }
+                            Text(String(format: "Scaduto (%.1fs fa)%@", age, fail != nil ? " · tentativo fallito" : ""))
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+
+                        case .absent(let reason, _):
+                            Text("Dato assente")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.orange)
+                            Text(reason)
+                                .font(.caption2)
                                 .foregroundStyle(.secondary)
-                            Text(parameter.unit).font(.caption).foregroundStyle(.secondary)
-                        }.fixedSize()
-                        Text(String(format: "Scaduto (%.1fs fa)%@", age, fail != nil ? " · tentativo fallito" : ""))
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-
-                    case .absent(let reason, _):
-                        Text("Dato assente")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.orange)
-                        Text(reason)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.trailing)
-                            .lineLimit(2)
+                                .multilineTextAlignment(.trailing)
+                                .lineLimit(2)
+                        }
+                        if let comparison = lastAttempt?.comparisonContext {
+                            Text(comparison.summaryIt).font(.caption2).foregroundStyle(.secondary)
+                        }
                     }
                 }
             } else {
@@ -266,7 +413,7 @@ private struct ParameterReadingView: View {
                 live: viewModel.isPolling && !viewModel.stack.isReplayMode
             )
 
-            if !samples.isEmpty {
+            if !samples.isEmpty && parameter.signalKind != .rawDiagnostic {
                 Chart {
                     ForEach(samples) { s in
                         if let v = s.value { LineMark(x: .value("Secondi", s.elapsedSec), y: .value(parameter.unit, v)) }
@@ -283,10 +430,20 @@ private struct ParameterReadingView: View {
                 LabeledContent("Servizio / DID", value: "\(parameter.serviceHex) \(parameter.didOrPidHex)")
                 LabeledContent("Natura dato", value: parameter.signalKind.labelIt)
                 if let valid = viewModel.lastValidSamples[parameter.id], let val = valid.value {
-                    LabeledContent("Ultimo valore valido", value: String(format: "%.2f %@", val, parameter.unit))
+                    if parameter.signalKind != .rawDiagnostic {
+                        LabeledContent("Ultimo valore valido", value: String(format: "%.2f %@", val, parameter.unit))
+                    }
                     LabeledContent("Payload grezzo valido", value: valid.rawHex)
                         .font(.caption.monospaced())
-                    if let rInt = valid.rawInteger {
+                    if parameter.id == DPFDiagnosticSignals.payload18AA,
+                       let histogram = DPF18AAHistogram.decode(
+                           rawHex: valid.rawHex,
+                           readECUSoftwareNumber: viewModel.calibrationVerification.readECUSoftwareNumber
+                       ) {
+                        LabeledContent("Minuti conteggiati", value: "\(histogram.countedMinutes) min")
+                        LabeledContent("Quote classi 1–10", value: histogram.classSharesPercent.map { "\($0)%" }.joined(separator: " / "))
+                    }
+                    if parameter.signalKind != .rawDiagnostic, let rInt = valid.rawInteger {
                         LabeledContent("Intero grezzo (dec / hex)", value: String(format: "%d (0x%04X)", rInt, rInt))
                             .font(.caption.monospaced())
                     }

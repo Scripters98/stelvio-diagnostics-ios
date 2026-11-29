@@ -39,9 +39,12 @@ public struct C1CANBroadcastSnapshot: Codable, Sendable, Equatable {
     public let capturedAt: Date
     public let oilPressureBar: Double?
     public let oilTemperatureC: Double?
+    /// Il nome viene conservato per decodificare gli archivi già salvati.
     public let oilMinWarningActive: Bool?
+    public var oilLowLevelActive: Bool? { oilMinWarningActive }
     public let oilOverfillWarningActive: Bool?
     public let rawFrame04B2Hex: String?
+    public let oilCapturedAt: Date?
     public let dpfDirtyLampActive: Bool?
     public let dpfRegenModeRaw: Int?
     public let dpfRegenModeDescriptionIt: String?
@@ -54,6 +57,7 @@ public struct C1CANBroadcastSnapshot: Codable, Sendable, Equatable {
         oilMinWarningActive: Bool? = nil,
         oilOverfillWarningActive: Bool? = nil,
         rawFrame04B2Hex: String? = nil,
+        oilCapturedAt: Date? = nil,
         dpfDirtyLampActive: Bool? = nil,
         dpfRegenModeRaw: Int? = nil,
         dpfRegenModeDescriptionIt: String? = nil,
@@ -65,6 +69,7 @@ public struct C1CANBroadcastSnapshot: Codable, Sendable, Equatable {
         self.oilMinWarningActive = oilMinWarningActive
         self.oilOverfillWarningActive = oilOverfillWarningActive
         self.rawFrame04B2Hex = rawFrame04B2Hex
+        self.oilCapturedAt = oilCapturedAt
         self.dpfDirtyLampActive = dpfDirtyLampActive
         self.dpfRegenModeRaw = dpfRegenModeRaw
         self.dpfRegenModeDescriptionIt = dpfRegenModeDescriptionIt
@@ -72,16 +77,65 @@ public struct C1CANBroadcastSnapshot: Codable, Sendable, Equatable {
     }
 }
 
+public enum OilPressureCAN {
+    public static let parameterId = "c1_oil_pressure_04b2"
+    public static let frameID = "4B2"
+    public static let nameIt = "Pressione olio trasmessa dalla ECU"
+    public static let unit = "bar"
+
+    static func sample(
+        rawHex: String, timestamp: Date, elapsedSec: Double, latencyMs: Double,
+        isStale: Bool = false, context: DiagnosticComparisonContext? = nil
+    ) -> SamplePoint {
+        let bytes = C1CANBroadcastDecoder.lastMonitorFrame(in: "\(frameID) \(rawHex)", id: frameID)
+        let code = bytes.map { C1CANBroadcastDecoder.oilPressureCode(first: $0[0], second: $0[1]) }
+        let value = isStale ? nil : code.map { Double($0) / 10 }
+        let status: ReadAttemptStatus = if isStale {
+            .decodeFailed(reasonIt: "Campione storico scaduto")
+        } else if value != nil {
+            .valid
+        } else if rawHex.isEmpty {
+            .noData
+        } else {
+            .decodeFailed(reasonIt: "Frame 0x4B2 incompleto o invalido")
+        }
+        return SamplePoint(
+            parameterId: parameterId, timestamp: timestamp, elapsedSec: elapsedSec,
+            value: value, rawHex: rawHex, rawInteger: code, sourceHeader: bytes == nil ? nil : frameID,
+            latencyMs: latencyMs, freshness: value == nil ? .missing(reasonIt: status.explanationIt) : .fresh,
+            attemptStatus: status, comparisonContext: context
+        )
+    }
+}
+
 /// Decoder puro e verificabile per i pacchetti broadcast C1-CAN 11-bit della piattaforma Giorgio (`0x4B2` e `0x5AE`).
 public enum C1CANBroadcastDecoder {
-    /// Decodifica il frame `0x4B2` (DLC ≥ 4): pressione olio (bar), temperatura olio (°C), spia minima pressione e spia livello eccessivo.
+    /// ATMA può emettere righe compatte o spaziate, con DLC opzionale prima degli otto byte.
+    static func lastMonitorFrame(in raw: String, id: String) -> [UInt8]? {
+        let lines = raw.split { $0.isNewline || $0 == ">" }
+        for line in lines.reversed() {
+            let frame = line.filter { !$0.isWhitespace }.uppercased()
+            guard frame.hasPrefix(id) else { continue }
+            var data = frame.dropFirst(id.count)
+            if data.count == 17 && data.first == "8" { data = data.dropFirst() }
+            guard data.count == 16, data.allSatisfy(\.isHexDigit) else { continue }
+            return ISOTPReassembler.parseHexBytes(String(data))
+        }
+        return nil
+    }
+
+    /// Decodifica il frame `0x4B2` (DLC ≥ 4): pressione olio (bar), temperatura olio (°C) e flag di livello olio.
     public static func decode04B2(_ bytes: [UInt8]) -> (oilPressureBar: Double, oilTempC: Double, minWarning: Bool, overfillWarning: Bool)? {
         guard bytes.count >= 4 else { return nil }
-        let rawPress = ((Int(bytes[0]) & 0x01) << 7) | ((Int(bytes[1]) >> 1) & 0x7F)
+        let rawPress = oilPressureCode(first: bytes[0], second: bytes[1])
         let rawTemp = ((Int(bytes[2]) & 0x3F) << 2) | ((Int(bytes[3]) >> 6) & 0x03)
         let minWarn = (bytes[0] & 0x02) != 0
         let overfill = (bytes[0] & 0x04) != 0
-        return (Double(rawPress) * 0.1, Double(rawTemp) - 40.0, minWarn, overfill)
+        return (Double(rawPress) / 10, Double(rawTemp) - 40.0, minWarn, overfill)
+    }
+
+    static func oilPressureCode(first: UInt8, second: UInt8) -> Int {
+        ((Int(first) & 0x01) << 7) | (Int(second) >> 1)
     }
 
     /// Decodifica il frame `0x5AE` (DLC ≥ 6): stato filtro sporco (byte 4 bit 2) e modalità rigenerazione DPF/NSC (byte 5 bit 4..2).
