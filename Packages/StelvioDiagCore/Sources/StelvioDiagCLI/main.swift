@@ -386,9 +386,27 @@ struct StelvioDiagCLI {
         demoProxi[155] = 0x14
         let pRep = ProxiConfigurationInspector.inspectHexBackup(demoProxi.map { String(format: "%02X", $0) }.joined(separator: " "))
         try check(pRep?.byteCount == 157 && ProxiConfigurationInspector.computeSingleBitChange(originalByte: 0x14, bitIndex: 4, setHigh: false) == 0x04, "Ispettore PROXI 157 byte e calcolo singolo bit")
-        print("  [PASS] 11. Upgrade Open-Source Giorgio 949 (18 moduli, 133 parametri, Broadcast 0x4B2/0x5AE, BCM 0x40, NRC 0x78, IPC Service, RFHUB Keys & PROXI Sola Lettura)")
+        print("  [PASS] 11. Upgrade Open-Source Giorgio 949 (18 moduli, 133+ parametri, Broadcast 0x4B2/0x5AE, BCM 0x40, NRC 0x78, IPC Service, RFHUB Keys & PROXI Sola Lettura)")
 
-        print("\nESITO SELF-TEST: 11/11 GRUPPI VERIFICATI CON 0 ERRORI.")
+        // Test 12: Audit PID danardi78, frame 11-bit senza spazi (ATS0), serbatoio 100% (0xFF), live CAN11 & auto-dipendenze CALC
+        try check(bundle.parameters.count >= 153, "Catalogo completo (>=153 parametri)")
+        let spaceless4B2 = ISOTPReassembler.parseRawELMResponse("4B228381E8000000000\rSTOPPED>", defaultHeader: "4B2")
+        try check(spaceless4B2.contains { $0.canSourceHeader == "4B2" && $0.payload.count == 8 }, "Parsing frame 11-bit senza spazi (ATS0+ATH1)")
+        if case .valid(let f100, _, _) = ParameterDecoder.decode(payload: [0x62, 0x10, 0x01, 0xFF], definition: byId["ecm_fuel_tank_pct"]!) {
+            try check(abs(f100 - 100.0) < 0.1, "Serbatoio pieno 0xFF = 100% valido")
+        } else { try check(false, "Serbatoio pieno 0xFF non deve essere sentinella") }
+        let liveCan11 = await optDriver.pollParameters([byId["can_oil_pressure_bar"]!, byId["can_oil_temp_c"]!, byId["can_dpf_regen_mode"]!], sessionStart: Date(), cycleIndex: 0, allCatalogParameters: bundle.parameters)
+        try check(liveCan11.count == 3 && liveCan11.allSatisfy { $0.value != nil }, "Polling live CAN11 0x4B2/0x5AE")
+        let calcOnlyTransport = ReplayTransport(template: template)
+        _ = try await calcOnlyTransport.connect(adapterId: "CLI-CALC")
+        await calcOnlyTransport.setFrameIndex(1)
+        let calcOnlyDriver = ELM327SessionDriver(transport: calcOnlyTransport)
+        _ = try await calcOnlyDriver.initializeELM()
+        let calcOnlyOut = await calcOnlyDriver.pollParameters([byId["calc_power_cv"]!], sessionStart: Date(), cycleIndex: 0, allCatalogParameters: bundle.parameters)
+        try check(calcOnlyOut.count == 1 && calcOnlyOut[0].value != nil, "Auto-dipendenze CALC (calc_power_cv senza sorgenti selezionate)")
+        print("  [PASS] 12. Audit PID (153 param, 11-bit ATS0, serbatoio 100%, live CAN11 0x4B2/0x5AE, auto-dipendenze CALC)")
+
+        print("\nESITO SELF-TEST: 12/12 GRUPPI VERIFICATI CON 0 ERRORI.")
     }
 
     static func runAutoAuthVerification(bundle _: DiagnosticCatalogBundle) async throws {

@@ -245,8 +245,12 @@ public struct ParameterDefinition: Codable, Sendable, Equatable, Identifiable {
 
     /// Priorità di campionamento dedotta in base alla dinamica del segnale.
     public var inferredPriorityTier: PollingPriorityTier {
-        if serviceHex.uppercased() == "CALC" {
+        let upperSvc = serviceHex.uppercased()
+        if upperSvc == "CALC" {
             return .fast
+        }
+        if upperSvc == "CAN11" {
+            return .slow
         }
         let fastIds: Set<String> = [
             "ecm_rpm", "obd_rpm_010c", "ecm_speed", "obd_speed_010d",
@@ -362,7 +366,10 @@ public enum ParameterDecoder {
             )
         }
 
-        if payload.count >= 3, payload[0] == 0x7F {
+        let upperSvc = definition.serviceHex.uppercased()
+        let didClean = definition.didOrPidHex.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+
+        if upperSvc != "CAN11", payload.count >= 3, payload[0] == 0x7F {
             let sid = String(format: "%02X", payload[1])
             let nrc = payload[2]
             let nrcHex = String(format: "%02X", nrc)
@@ -373,8 +380,38 @@ public enum ParameterDecoder {
             )
         }
 
-        let upperSvc = definition.serviceHex.uppercased()
-        let didClean = definition.didOrPidHex.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if upperSvc == "CAN11" {
+            if didClean == "04B2" {
+                guard let dec = C1CANBroadcastDecoder.decode04B2(payload) else {
+                    return .truncated(expectedBytes: 4, actualBytes: payload.count, rawHex: hexString)
+                }
+                let rawInt: Int
+                let value: Double
+                if definition.id == "can_oil_pressure_bar" {
+                    rawInt = ((Int(payload[0]) & 0x01) << 7) | ((Int(payload[1]) >> 1) & 0x7F)
+                    value = dec.oilPressureBar
+                } else {
+                    rawInt = ((Int(payload[2]) & 0x3F) << 2) | ((Int(payload[3]) >> 6) & 0x03)
+                    value = dec.oilTempC
+                }
+                if value < definition.minValid || value > definition.maxValid {
+                    return .outOfRange(value: value, minValid: definition.minValid, maxValid: definition.maxValid, rawHex: hexString)
+                }
+                return .valid(value: value, rawInt: rawInt, rawHex: hexString)
+            }
+            if didClean == "05AE" {
+                guard let dec = C1CANBroadcastDecoder.decode05AE(payload) else {
+                    return .truncated(expectedBytes: 6, actualBytes: payload.count, rawHex: hexString)
+                }
+                let value = Double(dec.modeRaw)
+                if value < definition.minValid || value > definition.maxValid {
+                    return .outOfRange(value: value, minValid: definition.minValid, maxValid: definition.maxValid, rawHex: hexString)
+                }
+                return .valid(value: value, rawInt: dec.modeRaw, rawHex: hexString)
+            }
+            return .truncated(expectedBytes: definition.expectedByteCount, actualBytes: payload.count, rawHex: hexString)
+        }
+
         let headerLength: Int
 
         if upperSvc == "22" {
@@ -465,6 +502,21 @@ public enum ParameterDecoder {
 }
 
 public enum AppCalculatedEvaluator {
+    /// Restituisce gli ID dei canali sorgente necessari sul bus per calcolare un parametro `CALC`,
+    /// così da acquisirli automaticamente anche se l'operatore seleziona solo il canale derivato.
+    public static func requiredSourceParameterIds(for definitionId: String) -> [String] {
+        switch definitionId {
+        case "calc_power_cv":
+            return ["tcm_torque_nm", "ecm_rpm"]
+        case "calc_boost_rel_bar":
+            return ["ecm_boost_measured", "ecm_baro_pressure"]
+        case "calc_km_since_oil_change":
+            return ["ecm_odometer", "ecm_oil_last_change_km"]
+        default:
+            return []
+        }
+    }
+
     /// Calcola i segnali derivati (`serviceHex == "CALC"`) dai campioni già acquisiti nel ciclo, a zero traffico CAN aggiuntivo.
     public static func evaluate(definitionId: String, valuesByParamId: [String: Double]) -> Double? {
         switch definitionId {

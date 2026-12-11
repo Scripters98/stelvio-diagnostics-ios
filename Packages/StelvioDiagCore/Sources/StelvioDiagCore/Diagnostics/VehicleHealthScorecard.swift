@@ -345,17 +345,19 @@ public enum VehicleHealthEvaluator {
             ))
         }
 
-        // 4. Termico, Termostato & Olio Motore (223813 = qualità/vita residua olio: 100% olio nuovo, < 15% da sostituire)
+        // 4. Termico, Termostato & Olio Motore (223813 = qualità/vita residua olio: 100% olio nuovo, < 15% da sostituire; 0x4B2 = P/T olio live)
         let ect = latestValues["ecm_coolant_temp"]
         let oilLife = latestValues["ecm_oil_degradation"]
         let oilSw = latestValues["ecm_oil_pressure_switch"]
+        let oilPressBar = latestValues["can_oil_pressure_bar"]
+        let oilTempC = latestValues["can_oil_temp_c"]
         let oilDTCs = dtcs.filter { ["P0520", "P0521", "P0524", "P06DA", "P0128", "U05AA"].contains($0.code) }.map(\.code)
         var oilMissing: [String] = []
         if ect == nil { oilMissing.append("T. refrigerante (221003)") }
         if oilLife == nil { oilMissing.append("Qualità olio (223813)") }
-        if oilSw == nil { oilMissing.append("Switch olio (22194D)") }
+        if oilSw == nil && oilPressBar == nil { oilMissing.append("Switch/Pressione olio (22194D/0x4B2)") }
 
-        if ect != nil || oilLife != nil || oilSw != nil || !oilDTCs.isEmpty {
+        if ect != nil || oilLife != nil || oilSw != nil || oilPressBar != nil || oilTempC != nil || !oilDTCs.isEmpty {
             var penalty = 0
             var st: SubsystemHealthStatus = oilMissing.isEmpty ? .optimal : .partialData
             var note = st == .partialData
@@ -366,12 +368,28 @@ public enum VehicleHealthEvaluator {
                 if st != .critical { st = .warning }
                 note = String(format: "Vita residua olio bassa (%.0f%% < 15%%): programmare tagliando.", oilLife)
             }
+            if let oilPressBar, rpm > 700, oilPressBar < 1.1 {
+                penalty += 30
+                st = .critical
+                note = String(format: "Pressione olio bassa a motore acceso (%.1f bar a %.0f rpm): verifica immediata con manometro meccanico.", oilPressBar, rpm)
+            }
+            if let oilTempC, oilTempC > 130.0 {
+                penalty += 15
+                if st != .critical { st = .warning }
+                note = String(format: "Temperatura olio elevata (%.0f °C > 130 °C).", oilTempC)
+            }
             if !oilDTCs.isEmpty {
                 penalty += 35
                 st = .critical
                 note = "DTC Termico/Lubrificazione rilevati (\(oilDTCs.joined(separator: ", "))): verifica fisica richiesta."
             }
-            let measStr = "Misurati sensore: ECT \(ect.map { String(format: "%.1f°C", $0) } ?? "assente") · Switch olio \(oilSw.map { String(format: "%.0f", $0) } ?? "assente")"
+            var measParts: [String] = [
+                "ECT \(ect.map { String(format: "%.1f°C", $0) } ?? "assente")",
+                "Switch olio \(oilSw.map { String(format: "%.0f", $0) } ?? "assente")"
+            ]
+            if let oilPressBar { measParts.append(String(format: "P.Olio %.1f bar", oilPressBar)) }
+            if let oilTempC { measParts.append(String(format: "T.Olio %.0f°C", oilTempC)) }
+            let measStr = "Misurati sensore: " + measParts.joined(separator: " · ")
             let estStr = "Stime ECU: Qualità olio \(oilLife.map { String(format: "%.0f%%", $0) } ?? "assente")"
             items.append(SubsystemHealthItem(
                 id: "health_oil_therm",

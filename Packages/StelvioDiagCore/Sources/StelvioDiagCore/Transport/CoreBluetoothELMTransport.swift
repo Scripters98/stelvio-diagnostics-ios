@@ -4,9 +4,11 @@ import Foundation
 /// Trasporto Bluetooth Low Energy reale basato su Apple Core Bluetooth per adattatori KONNWEI ELM327 BLE 5.0.
 /// Include coda seriale anti-sovrapposizione, pacing UART per bus lenti (> 200 ms) e riconnessione automatica reale.
 public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProtocol, @unchecked Sendable {
-    private struct QueuedCommand {
+    private struct QueuedCommand: Sendable {
         let command: String
         let timeoutSec: Double
+        let isMonitorCapture: Bool
+        let stopAfterValidLines: Int
         let continuation: CheckedContinuation<String, Error>
     }
 
@@ -31,6 +33,10 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
     private var connectContinuation: CheckedContinuation<GATTVerificationReport, Error>?
     private var activeCommandContinuation: CheckedContinuation<String, Error>?
     private var commandTimeoutWorkItem: DispatchWorkItem?
+    private var monitorDrainWorkItem: DispatchWorkItem?
+    private var activeCommandIsMonitor: Bool = false
+    private var activeMonitorStopAfterLines: Int = 1
+    private var activeMonitorAbortSent: Bool = false
     private var pendingCommandQueue: [QueuedCommand] = []
     private var isCommandInFlight: Bool = false
 
@@ -179,7 +185,34 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
         return try await withCheckedThrowingContinuation { cont in
             queue.async {
                 let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
-                let item = QueuedCommand(command: trimmed, timeoutSec: timeoutSec, continuation: cont)
+                let item = QueuedCommand(
+                    command: trimmed,
+                    timeoutSec: timeoutSec,
+                    isMonitorCapture: false,
+                    stopAfterValidLines: 0,
+                    continuation: cont
+                )
+                self.pendingCommandQueue.append(item)
+                self.pumpNextCommandIfIdle()
+            }
+        }
+    }
+
+    /// Avvia un comando di monitoraggio continuo ELM327 (es. `ATMA`) che non emette prompt `>` spontaneamente:
+    /// interrompe lo stream inviando `\r` appena cattura `stopAfterValidLines` frame validi o alla scadenza `durationSec`,
+    /// attendendo il prompt `STOPPED>` e restituendo sempre tutti i frame già ricevuti nel buffer.
+    public func captureMonitorStream(_ command: String, durationSec: Double, stopAfterValidLines: Int = 1) async throws -> String {
+        try Task.checkCancellation()
+        return try await withCheckedThrowingContinuation { cont in
+            queue.async {
+                let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+                let item = QueuedCommand(
+                    command: trimmed,
+                    timeoutSec: max(0.3, durationSec),
+                    isMonitorCapture: true,
+                    stopAfterValidLines: max(1, stopAfterValidLines),
+                    continuation: cont
+                )
                 self.pendingCommandQueue.append(item)
                 self.pumpNextCommandIfIdle()
             }
@@ -225,10 +258,22 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
 
             self.responseBuffer = ""
             self.activeCommandContinuation = next.continuation
+            self.activeCommandIsMonitor = next.isMonitorCapture
+            self.activeMonitorStopAfterLines = next.stopAfterValidLines
+            self.activeMonitorAbortSent = false
+            self.monitorDrainWorkItem?.cancel()
+            self.monitorDrainWorkItem = nil
 
             let timeoutItem = DispatchWorkItem { [weak self] in
-                guard let self, let pending = self.activeCommandContinuation else { return }
+                guard let self, self.activeCommandContinuation != nil else { return }
+                if self.activeCommandIsMonitor {
+                    // Su ATMA la scadenza finestra NON è un errore fatale: interrompe lo stream con `\r` e consegna i frame raccolti
+                    self.requestMonitorAbortAndDrain()
+                    return
+                }
+                guard let pending = self.activeCommandContinuation else { return }
                 self.activeCommandContinuation = nil
+                self.activeCommandIsMonitor = false
                 self.responseBuffer = ""
                 self.isCommandInFlight = false
                 // Margine extra post-timeout per scartare eventuali frame ritardati prima del comando successivo
@@ -262,6 +307,55 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
         }
     }
 
+    private func requestMonitorAbortAndDrain() {
+        guard activeCommandIsMonitor, activeCommandContinuation != nil, !activeMonitorAbortSent else { return }
+        activeMonitorAbortSent = true
+        commandTimeoutWorkItem?.cancel()
+        commandTimeoutWorkItem = nil
+
+        if let curPeripheral = activePeripheral,
+           let curTx = writeCharacteristic,
+           curPeripheral.state == .connected,
+           let crData = "\r".data(using: .ascii) {
+            curPeripheral.writeValue(crData, for: curTx, type: activeWriteType)
+        }
+
+        let drain = DispatchWorkItem { [weak self] in
+            guard let self, let pending = self.activeCommandContinuation else { return }
+            let captured = self.responseBuffer
+            self.responseBuffer = ""
+            self.activeCommandContinuation = nil
+            self.activeCommandIsMonitor = false
+            self.activeMonitorAbortSent = false
+            self.monitorDrainWorkItem = nil
+            self.isCommandInFlight = false
+            self.lastCommandCompletionTime = Date().addingTimeInterval(0.05)
+            pending.resume(returning: captured)
+            self.pumpNextCommandIfIdle()
+        }
+        monitorDrainWorkItem = drain
+        queue.asyncAfter(deadline: .now() + 0.45, execute: drain)
+    }
+
+    private static func countCompleteCANFrameLines(in buffer: String) -> Int {
+        let normalized = buffer.replacingOccurrences(of: "\r", with: "\n")
+        guard normalized.contains("\n") else { return 0 }
+        let parts = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+        // Considera solo le righe già terminate da newline (esclude l'ultima parziale se non terminata)
+        let completedLines: ArraySlice<Substring> = normalized.hasSuffix("\n") ? parts[...] : parts.dropLast()
+        var validCount = 0
+        for rawLine in completedLines {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            guard !trimmed.isEmpty else { continue }
+            let hexOnly = trimmed.filter { ("0"..."9").contains($0) || ("A"..."F").contains($0) }
+            let nonHexNonSpace = trimmed.filter { !(("0"..."9").contains($0) || ("A"..."F").contains($0) || $0 == " ") }
+            if nonHexNonSpace.isEmpty && hexOnly.count >= 7 {
+                validCount += 1
+            }
+        }
+        return validCount
+    }
+
     private func cleanupConnection(notifyDisconnected: Bool) {
         connectionDeadline?.cancel()
         gattReady = false
@@ -272,6 +366,10 @@ public final class CoreBluetoothELMTransport: NSObject, DiagnosticTransportProto
         }
         commandTimeoutWorkItem?.cancel()
         commandTimeoutWorkItem = nil
+        monitorDrainWorkItem?.cancel()
+        monitorDrainWorkItem = nil
+        activeCommandIsMonitor = false
+        activeMonitorAbortSent = false
         isCommandInFlight = false
 
         if let pendingCmd = activeCommandContinuation {
@@ -487,6 +585,10 @@ extension CoreBluetoothELMTransport: CBPeripheralDelegate {
             responseBuffer = ""
             commandTimeoutWorkItem?.cancel()
             commandTimeoutWorkItem = nil
+            monitorDrainWorkItem?.cancel()
+            monitorDrainWorkItem = nil
+            activeCommandIsMonitor = false
+            activeMonitorAbortSent = false
             isCommandInFlight = false
             lastCommandCompletionTime = Date()
             if let pending = activeCommandContinuation {
@@ -494,6 +596,14 @@ extension CoreBluetoothELMTransport: CBPeripheralDelegate {
                 pending.resume(returning: full)
             }
             pumpNextCommandIfIdle()
+            return
+        }
+
+        if activeCommandIsMonitor && !activeMonitorAbortSent {
+            let validLines = Self.countCompleteCANFrameLines(in: responseBuffer)
+            if validLines >= activeMonitorStopAfterLines {
+                requestMonitorAbortAndDrain()
+            }
         }
     }
 }

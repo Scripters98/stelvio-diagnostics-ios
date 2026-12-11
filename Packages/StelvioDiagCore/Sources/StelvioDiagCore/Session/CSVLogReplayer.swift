@@ -104,7 +104,10 @@ public enum CSVLogReplayer {
         ecuStates: [ECUCommunicationState] = []
     ) -> ReplayValidationReport {
         let paramsById = Dictionary(uniqueKeysWithValues: catalog.parameters.map { ($0.id, $0) })
-        let paramsByHeaderAndCommand = Dictionary(grouping: catalog.verifiedParameters.filter { $0.serviceHex.uppercased() != "CALC" }) {
+        let paramsByHeaderAndCommand = Dictionary(grouping: catalog.verifiedParameters.filter {
+            let svc = $0.serviceHex.uppercased()
+            return svc != "CALC" && svc != "CAN11"
+        }) {
             "\($0.canResponseHeader.uppercased())|\($0.requestHexCommand)"
         }
 

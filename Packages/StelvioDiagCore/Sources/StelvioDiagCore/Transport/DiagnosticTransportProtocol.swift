@@ -45,6 +45,13 @@ public protocol DiagnosticTransportProtocol: Sendable {
     func connect(adapterId: String) async throws -> GATTVerificationReport
     func disconnect() async
     func sendCommand(_ command: String, timeoutSec: Double) async throws -> String
+    func captureMonitorStream(_ command: String, durationSec: Double, stopAfterValidLines: Int) async throws -> String
+}
+
+public extension DiagnosticTransportProtocol {
+    func captureMonitorStream(_ command: String, durationSec: Double, stopAfterValidLines: Int = 1) async throws -> String {
+        try await sendCommand(command, timeoutSec: max(1.0, durationSec))
+    }
 }
 
 /// Trasporto deterministico di Replay con supporto a iniezione guasti (risposte frammentate, troncate, accorpate, disconnessione, NRC).
@@ -144,6 +151,10 @@ public actor ReplayTransport: DiagnosticTransportProtocol {
     public func disconnect() async {
         connected = false
         bleCont.yield(.disconnected)
+    }
+
+    public func captureMonitorStream(_ command: String, durationSec: Double, stopAfterValidLines: Int = 1) async throws -> String {
+        try await sendCommand(command, timeoutSec: max(1.0, durationSec))
     }
 
     public func sendCommand(_ command: String, timeoutSec: Double) async throws -> String {

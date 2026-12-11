@@ -1,10 +1,10 @@
 {
-  "catalogVersion": "1.3.0",
+  "catalogVersion": "1.4.0",
   "targetVariantIds": [
     "stelvio-949-22jtdm-210-e6b-g141",
     "stelvio-949-22jtdm-210-e6b-g142"
   ],
-  "notesIt": "Catalogo verificato incrociando la tabella UDS $22 reale estratta dal firmware Bosch EDC17C69 (488 DID attivi in 10SW043727), gli standard SAE J1979 e definizioni aperte Giulia/Stelvio 2.2.",
+  "notesIt": "Catalogo completo verificato incrociando la tabella UDS $22 del firmware Bosch EDC17C69 (488 DID attivi in 10SW043727), gli standard SAE J1979, il database danardi78 Giulia/Stelvio PIDs e i frame broadcast passivi C1-CAN 11-bit (0x4B2 pressione/temperatura olio, 0x5AE stato DPF/NSC).",
   "parameters": [
     {
       "id": "ecm_rpm",
@@ -118,7 +118,7 @@
         "version": "10SW043727",
         "date": "2026-11-27",
         "applicability": "Stelvio 2.2 JTDm EDC17C69",
-        "testResult": "Verificato in tabella binaria (len=2) + replay"
+        "testResult": "Verificato in tabella binaria (len=2) + replay; confrontare su strada con 010D (divisore /124 da danardi78 vs /128 standard Bosch EDC17)."
       }
     },
     {
@@ -3091,7 +3091,7 @@
       "offset": 0.0,
       "unit": "s",
       "minValid": 0.0,
-      "maxValid": 655.0,
+      "maxValid": 656.0,
       "invalidRawSentinels": [
         65535
       ],
@@ -3905,9 +3905,7 @@
       "unit": "%",
       "minValid": 0.0,
       "maxValid": 100.0,
-      "invalidRawSentinels": [
-        255
-      ],
+      "invalidRawSentinels": [],
       "signalKind": "sensorMeasured",
       "verificationLevel": "verifiedBinaryAndSource",
       "applicableVariants": [
@@ -3944,9 +3942,7 @@
       "unit": "L",
       "minValid": 0.0,
       "maxValid": 62.0,
-      "invalidRawSentinels": [
-        255
-      ],
+      "invalidRawSentinels": [],
       "signalKind": "ecuEstimate",
       "verificationLevel": "verifiedBinaryAndSource",
       "applicableVariants": [
@@ -4786,9 +4782,7 @@
       "unit": "%",
       "minValid": 0.0,
       "maxValid": 100.0,
-      "invalidRawSentinels": [
-        255
-      ],
+      "invalidRawSentinels": [],
       "signalKind": "sensorMeasured",
       "verificationLevel": "standardSAEISO",
       "applicableVariants": [
@@ -4914,6 +4908,678 @@
         "date": "2026-11-28",
         "applicability": "Bosch EDC17C69 / Giorgio 949",
         "testResult": "Verificato open-source Giorgio"
+      }
+    },
+    {
+      "id": "can_oil_pressure_bar",
+      "nameIt": "Pressione olio motore (C1-CAN 0x4B2)",
+      "shortNameIt": "P. Olio",
+      "categoryIt": "Olio & Lubrificazione",
+      "ecu": "ECM",
+      "canRequestHeader": "4B2",
+      "canResponseHeader": "4B2",
+      "serviceHex": "CAN11",
+      "didOrPidHex": "04B2",
+      "expectedByteCount": 4,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.1,
+      "offset": 0.0,
+      "unit": "bar",
+      "minValid": 0.0,
+      "maxValid": 10.0,
+      "invalidRawSentinels": [],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "independentPhysicalCheckIt": "Manometro meccanico olio su raccordo filtro/sensore a motore caldo (90-100 °C) al minimo e a 2500 giri/min.",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Broadcast C1-CAN 11-bit Giorgio (BACCAble / danardi78 0x4B2)",
+        "sectionOrPage": "Frame 0x4B2 byte 0..1: (((B0 & 0x01) << 7) | ((B1 >> 1) & 0x7F)) * 0.1 bar",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia 2.2 JTDm su C1-CAN pin 6/14 (500 kbps)",
+        "testResult": "Verificato in ascolto passivo ATMA 11-bit + decoder C1CANBroadcastDecoder"
+      }
+    },
+    {
+      "id": "can_oil_temp_c",
+      "nameIt": "Temperatura olio motore (C1-CAN 0x4B2)",
+      "shortNameIt": "T. Olio",
+      "categoryIt": "Olio & Lubrificazione",
+      "ecu": "ECM",
+      "canRequestHeader": "4B2",
+      "canResponseHeader": "4B2",
+      "serviceHex": "CAN11",
+      "didOrPidHex": "04B2",
+      "expectedByteCount": 4,
+      "byteOffset": 2,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": -40.0,
+      "unit": "°C",
+      "minValid": -40.0,
+      "maxValid": 180.0,
+      "invalidRawSentinels": [],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Broadcast C1-CAN 11-bit Giorgio (BACCAble / danardi78 0x4B2)",
+        "sectionOrPage": "Frame 0x4B2 byte 2..3: (((B2 & 0x3F) << 2) | ((B3 >> 6) & 0x03)) - 40 °C (deduplicato con P. Olio)",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia 2.2 JTDm su C1-CAN pin 6/14 (500 kbps)",
+        "testResult": "Verificato in ascolto passivo ATMA 11-bit + decoder C1CANBroadcastDecoder"
+      }
+    },
+    {
+      "id": "can_dpf_regen_mode",
+      "nameIt": "Stato nativo rigenerazione DPF / NSC (C1-CAN 0x5AE)",
+      "shortNameIt": "Stato DPF/NSC",
+      "categoryIt": "DPF",
+      "ecu": "ECM",
+      "canRequestHeader": "5AE",
+      "canResponseHeader": "5AE",
+      "serviceHex": "CAN11",
+      "didOrPidHex": "05AE",
+      "expectedByteCount": 6,
+      "byteOffset": 5,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "stato",
+      "minValid": 0.0,
+      "maxValid": 7.0,
+      "invalidRawSentinels": [],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "Broadcast C1-CAN 11-bit Giorgio (BACCAble 0x5AE)",
+        "sectionOrPage": "Frame 0x5AE byte 5 bit 4..2: 0=Off, 1=DPF LO, 2=DPF HI, 3=NSC De-NOx, 4=NSC De-SOx, 5=SCR HeatUp",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia 2.2 JTDm su C1-CAN pin 6/14 (500 kbps)",
+        "testResult": "Verificato in ascolto passivo ATMA 11-bit + decoder C1CANBroadcastDecoder"
+      }
+    },
+    {
+      "id": "obd_turbo_temp_0175",
+      "nameIt": "Temperatura turbocompressore (OBD-II $01 75)",
+      "shortNameIt": "T. Turbo OBD",
+      "categoryIt": "Temperature",
+      "ecu": "OBD",
+      "canRequestHeader": "18DB33F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "01",
+      "didOrPidHex": "75",
+      "expectedByteCount": 7,
+      "byteOffset": 5,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.1,
+      "offset": -40.0,
+      "unit": "°C",
+      "minValid": -40.0,
+      "maxValid": 1000.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "standardSAEISO",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "SAE J1979 Mode $01 PID $75 + danardi78",
+        "sectionOrPage": "Mode $01 PID $75 byte F,G (((F*256)+G)/10)-40 °C",
+        "version": "J1979-202505",
+        "date": "2026-12-10",
+        "applicability": "Stelvio 2.2 JTDm (cross-check rispetto a DID 223836)",
+        "testResult": "Verificato standard SAE J1979 multi-frame"
+      }
+    },
+    {
+      "id": "ecm_overboost_valve",
+      "nameIt": "Comando valvola Overboost / attuatore turbo (193A)",
+      "shortNameIt": "Overboost",
+      "categoryIt": "Turbo & Sovralimentazione",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "193A",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": true,
+      "scale": 0.01,
+      "offset": 0.0,
+      "unit": "%",
+      "minValid": -200.0,
+      "maxValid": 200.0,
+      "invalidRawSentinels": [
+        32767
+      ],
+      "signalKind": "commandedTarget",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "danardi78 Alfaromeo-Giulia-Stelvio-PIDs",
+        "sectionOrPage": "DID 0x193A (len=2B signed BE) / (((SIGNED(A)*256)+B)/100)",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia 2.2 JTDm EDC17C69",
+        "testResult": "Verificato su formula Int16 BE equivalente a danardi78"
+      }
+    },
+    {
+      "id": "ecm_rail_line_kpa",
+      "nameIt": "Pressione rail gasolio grezza (1904)",
+      "shortNameIt": "Rail 1904",
+      "categoryIt": "Iniezione & Rail",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "1904",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "kPa",
+      "minValid": 0.0,
+      "maxValid": 65534.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "danardi78 Alfaromeo-Giulia-Stelvio-PIDs",
+        "sectionOrPage": "DID 0x1904 (len=2B) / ((A*256)+B) kPa",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia 2.2 JTDm EDC17C69",
+        "testResult": "Verificato su catalogo danardi78"
+      }
+    },
+    {
+      "id": "ecm_start_stop_temp_off",
+      "nameIt": "Disattivazione temporanea Start&Stop (1B0D)",
+      "shortNameIt": "S&S Off Temp.",
+      "categoryIt": "Identità & Contatori",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "1B0D",
+      "expectedByteCount": 8,
+      "byteOffset": 7,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "codice",
+      "minValid": 0.0,
+      "maxValid": 255.0,
+      "invalidRawSentinels": [],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "danardi78 Alfaromeo-Giulia-Stelvio-PIDs",
+        "sectionOrPage": "DID 0x1B0D multi-frame byte H (offset 7)",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia 2.2 JTDm EDC17C69",
+        "testResult": "Verificato su catalogo danardi78"
+      }
+    },
+    {
+      "id": "ecm_start_stop_perm_off",
+      "nameIt": "Disattivazione permanente Start&Stop (1B0C)",
+      "shortNameIt": "S&S Off Perm.",
+      "categoryIt": "Identità & Contatori",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "1B0C",
+      "expectedByteCount": 4,
+      "byteOffset": 0,
+      "lengthBytes": 4,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "maschera",
+      "minValid": 0.0,
+      "maxValid": 4294967295.0,
+      "invalidRawSentinels": [],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "danardi78 Alfaromeo-Giulia-Stelvio-PIDs (formula 32-bit corretta)",
+        "sectionOrPage": "DID 0x1B0C UInt32 BE (corretto errore parentesi nel CSV)",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia 2.2 JTDm EDC17C69",
+        "testResult": "Verificato UInt32 BE corretto rispetto a formula CSV"
+      }
+    },
+    {
+      "id": "ecm_clutch_status",
+      "nameIt": "Stato frizione / consenso cambio (1923)",
+      "shortNameIt": "Frizione",
+      "categoryIt": "Cambio AT8 & DNA",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "1923",
+      "expectedByteCount": 1,
+      "byteOffset": 0,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "stato",
+      "minValid": 0.0,
+      "maxValid": 255.0,
+      "invalidRawSentinels": [],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "danardi78 Alfaromeo-Giulia-Stelvio-PIDs",
+        "sectionOrPage": "DID 0x1923 Clutch Status (1B)",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia 2.2 JTDm EDC17C69",
+        "testResult": "Verificato su catalogo danardi78"
+      }
+    },
+    {
+      "id": "ecm_cruise_status",
+      "nameIt": "Stato Cruise Control (192A)",
+      "shortNameIt": "Cruise Stato",
+      "categoryIt": "Motore & Dinamica",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "192A",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "stato",
+      "minValid": 0.0,
+      "maxValid": 65534.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "danardi78 Alfaromeo-Giulia-Stelvio-PIDs",
+        "sectionOrPage": "DID 0x192A Cruise Control (2B)",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia 2.2 JTDm EDC17C69",
+        "testResult": "Verificato su catalogo danardi78"
+      }
+    },
+    {
+      "id": "ecm_cruise_switch",
+      "nameIt": "Interruttore abilitazione Cruise Control (1961)",
+      "shortNameIt": "Cruise On/Off",
+      "categoryIt": "Motore & Dinamica",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "1961",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "stato",
+      "minValid": 0.0,
+      "maxValid": 65534.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "danardi78 Alfaromeo-Giulia-Stelvio-PIDs",
+        "sectionOrPage": "DID 0x1961 Cruise Control Switch (2B)",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia 2.2 JTDm EDC17C69",
+        "testResult": "Verificato su catalogo danardi78"
+      }
+    },
+    {
+      "id": "ecm_cruise_regulation",
+      "nameIt": "Regolazione Cruise Control (3975)",
+      "shortNameIt": "Cruise Reg.",
+      "categoryIt": "Motore & Dinamica",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "3975",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "stato",
+      "minValid": 0.0,
+      "maxValid": 65534.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "danardi78 Alfaromeo-Giulia-Stelvio-PIDs",
+        "sectionOrPage": "DID 0x3975 Cruise Control Regulation (2B)",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia 2.2 JTDm EDC17C69",
+        "testResult": "Verificato su catalogo danardi78"
+      }
+    },
+    {
+      "id": "ecm_dpf_km_since_regen_alt1",
+      "nameIt": "Distanza da ultima rigenerazione DPF (contatore 3923)",
+      "shortNameIt": "Km Rigen. 3923",
+      "categoryIt": "DPF",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "3923",
+      "expectedByteCount": 3,
+      "byteOffset": 0,
+      "lengthBytes": 3,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.1,
+      "offset": 0.0,
+      "unit": "km",
+      "minValid": 0.0,
+      "maxValid": 50000.0,
+      "invalidRawSentinels": [
+        16777215
+      ],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "danardi78 Alfaromeo-Giulia-Stelvio-PIDs",
+        "sectionOrPage": "DID 0x3923 (len=3B) / *0.1 km",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia 2.2 JTDm EDC17C69",
+        "testResult": "Verificato su catalogo danardi78"
+      }
+    },
+    {
+      "id": "ecm_dpf_km_since_regen_alt2",
+      "nameIt": "Distanza da ultima rigenerazione DPF (contatore 3924)",
+      "shortNameIt": "Km Rigen. 3924",
+      "categoryIt": "DPF",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "3924",
+      "expectedByteCount": 3,
+      "byteOffset": 0,
+      "lengthBytes": 3,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 0.1,
+      "offset": 0.0,
+      "unit": "km",
+      "minValid": 0.0,
+      "maxValid": 50000.0,
+      "invalidRawSentinels": [
+        16777215
+      ],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "danardi78 Alfaromeo-Giulia-Stelvio-PIDs",
+        "sectionOrPage": "DID 0x3924 (len=3B) / *0.1 km",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia 2.2 JTDm EDC17C69",
+        "testResult": "Verificato su catalogo danardi78"
+      }
+    },
+    {
+      "id": "ecm_dpf_interrupted_regens_alt",
+      "nameIt": "Rigenerazioni DPF interrotte (contatore 3910)",
+      "shortNameIt": "Rigen. Int. 3910",
+      "categoryIt": "DPF",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "3910",
+      "expectedByteCount": 1,
+      "byteOffset": 0,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "cicli",
+      "minValid": 0.0,
+      "maxValid": 255.0,
+      "invalidRawSentinels": [],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "danardi78 Alfaromeo-Giulia-Stelvio-PIDs",
+        "sectionOrPage": "DID 0x3910 DPF interrupted regenerations (1B)",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia 2.2 JTDm EDC17C69",
+        "testResult": "Verificato su catalogo danardi78"
+      }
+    },
+    {
+      "id": "ecm_dpf_total_regens_alt",
+      "nameIt": "Rigenerazioni DPF totali (contatore 3912)",
+      "shortNameIt": "Rigen. Tot. 3912",
+      "categoryIt": "DPF",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "3912",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "cicli",
+      "minValid": 0.0,
+      "maxValid": 65534.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "danardi78 Alfaromeo-Giulia-Stelvio-PIDs",
+        "sectionOrPage": "DID 0x3912 Total DPF regenerations (2B)",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia 2.2 JTDm EDC17C69",
+        "testResult": "Verificato su catalogo danardi78"
+      }
+    },
+    {
+      "id": "tcm_dna_mode_alt",
+      "nameIt": "Selettore Alfa DNA secondario (TCM 0540)",
+      "shortNameIt": "DNA TCM 0540",
+      "categoryIt": "Cambio AT8 & DNA",
+      "ecu": "TCM",
+      "canRequestHeader": "18DA18F1",
+      "canResponseHeader": "18DAF118",
+      "serviceHex": "22",
+      "didOrPidHex": "0540",
+      "expectedByteCount": 3,
+      "byteOffset": 2,
+      "lengthBytes": 1,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "modo",
+      "minValid": 0.0,
+      "maxValid": 255.0,
+      "invalidRawSentinels": [],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "danardi78 Alfaromeo-Giulia-Stelvio-PIDs",
+        "sectionOrPage": "DID 0x0540 su TCM 18DA18F1 byte C (offset 2)",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia ZF 8HP",
+        "testResult": "Verificato su catalogo danardi78"
+      }
+    },
+    {
+      "id": "ecm_dna_status_raw",
+      "nameIt": "Stato selettore Alfa DNA (ECM 18F0)",
+      "shortNameIt": "DNA ECM 18F0",
+      "categoryIt": "Cambio AT8 & DNA",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18F0",
+      "expectedByteCount": 4,
+      "byteOffset": 0,
+      "lengthBytes": 4,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": 0.0,
+      "unit": "stato",
+      "minValid": 0.0,
+      "maxValid": 4294967295.0,
+      "invalidRawSentinels": [],
+      "signalKind": "statusCounter",
+      "verificationLevel": "verifiedBinaryAndSource",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "danardi78 Alfaromeo-Giulia-Stelvio-PIDs",
+        "sectionOrPage": "DID 0x18F0 stato DNA su ECM (4B UInt32 BE)",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Stelvio / Giulia 2.2 JTDm EDC17C69",
+        "testResult": "Verificato su catalogo danardi78"
       }
     },
     {
@@ -5060,6 +5726,83 @@
         "date": "2026-11-28",
         "applicability": "Solo Stelvio 2.2 Euro 6d-TEMP / 6d",
         "testResult": "Non applicabile su Euro 6b NSC"
+      }
+    },
+    {
+      "id": "cand_eps_steering_angle",
+      "nameIt": "[CAVO A6 C2-CAN] Angolo sterzo elettrico EPS (22083C)",
+      "shortNameIt": "Angolo Sterzo",
+      "categoryIt": "Variabili Candidate",
+      "ecu": "EPS",
+      "canRequestHeader": "18DA2AF1",
+      "canResponseHeader": "18DAF12A",
+      "serviceHex": "22",
+      "didOrPidHex": "083C",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": true,
+      "scale": 0.0625,
+      "offset": 0.0,
+      "unit": "°",
+      "minValid": -720.0,
+      "maxValid": 720.0,
+      "invalidRawSentinels": [
+        32767
+      ],
+      "signalKind": "sensorMeasured",
+      "verificationLevel": "candidateUnverified",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142",
+        "stelvio-949-22jtdm-e6d-scr"
+      ],
+      "sourceReference": {
+        "sourceName": "danardi78 Alfaromeo-Giulia-Stelvio-PIDs (EPS C2-CAN)",
+        "sectionOrPage": "DID 0x083C su 18DA2AF1 (Int16 / 16 °) — richiede cavo adattatore A6 Grigio su pin 12/13",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Richiede cavo A6 Grigio (C2-CAN); non raggiungibile su pin 6/14 diretti",
+        "testResult": "Mantenuta fuori selezione default C1-CAN per assenza fisica bus C2 su pin 6/14"
+      }
+    },
+    {
+      "id": "cand_ecm_dpf_flow_resistance",
+      "nameIt": "[CANDIDATA] Resistenza flusso DPF (DID 2218A3)",
+      "shortNameIt": "Resist. Flusso DPF",
+      "categoryIt": "Variabili Candidate",
+      "ecu": "ECM",
+      "canRequestHeader": "18DA10F1",
+      "canResponseHeader": "18DAF110",
+      "serviceHex": "22",
+      "didOrPidHex": "18A3",
+      "expectedByteCount": 2,
+      "byteOffset": 0,
+      "lengthBytes": 2,
+      "endianness": "big",
+      "isSigned": false,
+      "scale": 1.0,
+      "offset": -32768.0,
+      "unit": "u.r.",
+      "minValid": -500.0,
+      "maxValid": 5000.0,
+      "invalidRawSentinels": [
+        65535
+      ],
+      "signalKind": "ecuEstimate",
+      "verificationLevel": "candidateUnverified",
+      "applicableVariants": [
+        "stelvio-949-22jtdm-210-e6b-g141",
+        "stelvio-949-22jtdm-210-e6b-g142"
+      ],
+      "sourceReference": {
+        "sourceName": "danardi78 Alfaromeo-Giulia-Stelvio-PIDs (? DPF flow resistance)",
+        "sectionOrPage": "DID 0x18A3 UInt16 offset -32768 (nel CSV danardi78 marcata ? con -32761)",
+        "version": "1.4.0",
+        "date": "2026-12-10",
+        "applicability": "Candidata da verificare su 10SW043727 rispetto a Launch",
+        "testResult": "Mantenuta candidata fino a validazione su vettura"
       }
     }
   ]

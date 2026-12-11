@@ -90,7 +90,14 @@ final class StelvioDiagAppTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertEqual(vm.c1BroadcastSnapshot?.oilPressureBar ?? -1, 2.8, accuracy: 0.01)
+        XCTAssertEqual(vm.lastValidSamples["can_oil_pressure_bar"]?.value ?? -1, 2.8, accuracy: 0.01)
+        XCTAssertEqual(vm.lastValidSamples["can_oil_temp_c"]?.value ?? -999, 82.0, accuracy: 0.01)
+        XCTAssertFalse(vm.chartSamples.isEmpty)
         XCTAssertEqual(vm.flightRecorder?.ipcServiceHistory?.lastServiceDateFormatted, "15/03/2026")
         XCTAssertEqual(vm.flightRecorder?.rfhubSecurityAudit?.programmedKeysCount, 2)
+
+        vm.applyPreset(.completeMonitor)
+        XCTAssertTrue(vm.selectedParameterIds.contains("can_oil_pressure_bar"))
+        XCTAssertTrue(vm.selectedParameterIds.contains("can_dpf_regen_mode"))
     }
 }

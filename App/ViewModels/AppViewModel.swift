@@ -3,6 +3,7 @@ import SwiftUI
 import StelvioDiagCore
 
 enum TelemetryPreset: String, CaseIterable, Identifiable {
+    case completeMonitor = "Monitoraggio Completo Stelvio"
     case dpfFocused = "Profilo DPF Dedicato"
     case defaultStelvio = "Preferiti Stelvio"
     case dpfRegen = "DPF & Rigenerazione (Completo)"
@@ -15,37 +16,51 @@ enum TelemetryPreset: String, CaseIterable, Identifiable {
 
     var parameterIds: Set<String> {
         switch self {
+        case .completeMonitor:
+            return [
+                "ecm_rpm", "ecm_speed", "ecm_gear", "ecm_coolant_temp",
+                "can_oil_pressure_bar", "can_oil_temp_c", "can_dpf_regen_mode",
+                "ecm_voltage_internal", "bcm_voltage_ibs", "bcm_soc_ibs",
+                "ecm_boost_target", "ecm_boost_measured", "ecm_baro_pressure", "calc_boost_rel_bar",
+                "ecm_rail_target", "ecm_rail_measured",
+                "ecm_dpf_diff_pressure", "ecm_dpf_clogging_pct", "ecm_dpf_soot_grams",
+                "ecm_dpf_regen_progress", "ecm_dpf_temp_up", "ecm_dpf_temp_down", "ecm_egt_turbo_in",
+                "ecm_egr_target", "ecm_egr_measured",
+                "tcm_gearbox_oil_temp", "tcm_torque_nm", "calc_power_cv",
+                "tpms_press_fl", "tpms_press_fr", "tpms_press_rl", "tpms_press_rr"
+            ]
         case .dpfFocused:
             return [
                 "ecm_dpf_diff_pressure", "ecm_rpm", "ecm_dpf_temp_up", "ecm_dpf_temp_down",
                 "ecm_dpf_soot_grams", "ecm_dpf_clogging_pct", "ecm_dpf_regen_progress",
-                "ecm_fuel_after", "ecm_dpf_interrupted_regens", "ecm_dpf_total_regens",
-                "ecm_dpf_km_since_regen", "ecm_dpf_flow_res_regens", "ecm_dpf_mean_distance",
-                "ecm_dpf_mean_duration", "ecm_dpf_km_replacement", "ecm_coolant_temp"
+                "ecm_fuel_after", "can_dpf_regen_mode", "ecm_dpf_interrupted_regens",
+                "ecm_dpf_total_regens", "ecm_dpf_km_since_regen", "ecm_dpf_flow_res_regens",
+                "ecm_dpf_mean_distance", "ecm_dpf_mean_duration", "ecm_dpf_km_replacement",
+                "ecm_coolant_temp"
             ]
         case .defaultStelvio:
             return [
-                "ecm_rpm", "ecm_coolant_temp", "ecm_voltage_internal",
-                "ecm_boost_target", "ecm_boost_measured", "ecm_baro_pressure",
+                "ecm_rpm", "ecm_coolant_temp", "can_oil_pressure_bar", "can_oil_temp_c",
+                "ecm_voltage_internal", "ecm_boost_target", "ecm_boost_measured", "ecm_baro_pressure",
                 "ecm_rail_target", "ecm_rail_measured", "ecm_dpf_diff_pressure",
-                "ecm_dpf_clogging_pct", "ecm_dpf_soot_grams",
+                "ecm_dpf_clogging_pct", "ecm_dpf_soot_grams", "can_dpf_regen_mode",
                 "ecm_egr_target", "ecm_egr_measured", "calc_boost_rel_bar"
             ]
         case .dpfRegen:
             return [
                 "ecm_rpm", "ecm_coolant_temp", "ecm_dpf_diff_pressure",
                 "ecm_dpf_clogging_pct", "ecm_dpf_soot_grams", "ecm_dpf_regen_progress",
-                "ecm_dpf_temp_up", "ecm_dpf_temp_down", "ecm_egt_turbo_in",
+                "can_dpf_regen_mode", "ecm_dpf_temp_up", "ecm_dpf_temp_down", "ecm_egt_turbo_in",
                 "ecm_dpf_km_since_regen", "ecm_dpf_km_replacement", "ecm_dpf_flow_res_regens",
                 "ecm_fuel_after", "ecm_inj_adv_after", "ecm_dpf_mean_regen_temp"
             ]
         case .turboAir:
             return [
                 "ecm_rpm", "ecm_boost_target", "ecm_boost_measured", "ecm_baro_pressure",
-                "calc_boost_rel_bar", "ecm_vgt_target", "ecm_vgt_measured",
+                "calc_boost_rel_bar", "ecm_vgt_target", "ecm_vgt_measured", "ecm_overboost_valve",
                 "ecm_maf_target", "ecm_maf_measured", "ecm_intake_air_temp",
                 "ecm_maf_air_temp", "ecm_throttle_1", "ecm_egr_target", "ecm_egr_measured",
-                "ecm_map_voltage"
+                "ecm_map_voltage", "obd_turbo_temp_0175"
             ]
         case .injection5Stage:
             return [
@@ -57,11 +72,11 @@ enum TelemetryPreset: String, CaseIterable, Identifiable {
             ]
         case .oilThermal:
             return [
-                "ecm_rpm", "ecm_coolant_temp", "ecm_fuel_temp",
-                "ecm_oil_degradation", "ecm_oil_pressure_switch", "ecm_oil_pump_stage",
-                "ecm_oil_level_mm", "ecm_oil_changes_count", "ecm_oil_changes_manual",
-                "ecm_oil_last_change_km", "ecm_oil_next_change_km", "calc_km_since_oil_change",
-                "ecm_glow_plug_cmd", "ecm_fuel_water_sensor"
+                "ecm_rpm", "ecm_coolant_temp", "can_oil_pressure_bar", "can_oil_temp_c",
+                "ecm_fuel_temp", "ecm_oil_degradation", "ecm_oil_pressure_switch",
+                "ecm_oil_pump_stage", "ecm_oil_level_mm", "ecm_oil_changes_count",
+                "ecm_oil_changes_manual", "ecm_oil_last_change_km", "ecm_oil_next_change_km",
+                "calc_km_since_oil_change", "ecm_glow_plug_cmd", "ecm_fuel_water_sensor"
             ]
         case .transmissionIbsTpms:
             return [
@@ -110,6 +125,7 @@ final class AppViewModel: ObservableObject {
     @Published var lastAttemptSamples: [String: SamplePoint] = [:]
     @Published var recentRequestTraces: [OBDRequestTrace] = []
     @Published var sampleHistory: [SamplePoint] = []
+    @Published var liveChartBuffer: [SamplePoint] = []
     @Published var channelHealth: [String: ChannelHealth] = [:]
 
     @Published var isPolling: Bool = false
@@ -228,6 +244,7 @@ final class AppViewModel: ObservableObject {
             if s.value != nil {
                 lastValidSamples[s.parameterId] = s
                 latestSamples[s.parameterId] = s
+                liveChartBuffer.append(s)
             } else if lastValidSamples[s.parameterId] == nil {
                 latestSamples[s.parameterId] = s
             }
@@ -235,7 +252,14 @@ final class AppViewModel: ObservableObject {
                 sampleHistory.append(s)
             }
         }
+        if liveChartBuffer.count > 900 {
+            liveChartBuffer.removeFirst(liveChartBuffer.count - 900)
+        }
         pairedComparisons = PairedSignalEvaluator.evaluateAll(samplesByParamId: lastValidSamples)
+    }
+
+    var chartSamples: [SamplePoint] {
+        sampleHistory.isEmpty ? liveChartBuffer : sampleHistory
     }
 
     var selectedParameters: [ParameterDefinition] {
@@ -363,6 +387,7 @@ final class AppViewModel: ObservableObject {
         pairedComparisons = []
         saveStatus = nil
         sampleHistory = []
+        liveChartBuffer = []
         sessionMarkers = []
         channelHealth = [:]
         supportedStandardPIDs = []
@@ -658,6 +683,9 @@ final class AppViewModel: ObservableObject {
                 ingestBatchSamples(batch, recordToHistory: isRecording)
                 channelHealth = await driver.channelHealth
                 recentRequestTraces = await driver.recentRequestTraces
+                if let latestBC = await driver.lastBroadcastSnapshot {
+                    c1BroadcastSnapshot = latestBC
+                }
                 busTimingSnapshot = await driver.currentBusTimingSnapshot(activeChannelCount: selected.count)
                 clockTick = Date()
                 if batch.contains(where: {
@@ -878,7 +906,18 @@ final class AppViewModel: ObservableObject {
         for (id, sample) in lastValidSamples {
             if let val = sample.value { latestMap[id] = val }
         }
-        let res = dpfRegenMonitor.update(values: latestMap, at: date)
+        let verifiedBroadcastDPFActive: Bool? = {
+            guard let modeVal = latestMap["can_dpf_regen_mode"] else { return nil }
+            let modeInt = Int(modeVal.rounded())
+            // 1 = DPF LO, 2 = DPF HI confermano direttamente la rigenerazione DPF attiva da broadcast ECM 0x5AE;
+            // per 0 o purghe NSC (3/4) si mantiene l'analisi multi-segnale UDS (preservando la coerenza anche in replay).
+            return (modeInt == 1 || modeInt == 2) ? true : nil
+        }()
+        let res = dpfRegenMonitor.update(
+            values: latestMap,
+            verifiedOrdinaryECUActive: verifiedBroadcastDPFActive,
+            at: date
+        )
         self.dpfRegenSnapshot = res.snapshot
         self.thermalCooldown = ThermalShutdownAdvisor.evaluate(values: latestMap, isRegenerating: res.snapshot.isRegenerating)
 

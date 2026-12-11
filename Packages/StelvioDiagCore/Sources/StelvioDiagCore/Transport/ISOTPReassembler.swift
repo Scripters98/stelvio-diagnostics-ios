@@ -27,7 +27,7 @@ public enum ISOTPReassembler {
 
         for line in cleanedLines {
             let upper = line.uppercased()
-            if upper.contains("NO DATA") || upper.contains("UNABLE TO CONNECT") || upper.contains("STOPPED") || upper.contains("CAN ERROR") || upper.contains("BUS INIT") || upper == "?" {
+            if upper.contains("NO DATA") || upper.contains("UNABLE TO CONNECT") || upper.contains("STOPPED") || upper.contains("CAN ERROR") || upper.contains("BUS INIT") || upper.contains("BUFFER FULL") || upper == "?" {
                 flatMessages.append(
                     ReassembledISOTPMessage(
                         canSourceHeader: defaultHeader,
@@ -66,7 +66,7 @@ public enum ISOTPReassembler {
                 continue
             }
 
-            // Rileva eventuale header CAN 29-bit in testa (8 caratteri hex tipo 18DAF110) o 11-bit (3 char tipo 7E8)
+            // Rileva eventuale header CAN 29-bit in testa (8 caratteri hex tipo 18DAF110) o 11-bit (3 char tipo 7E8 / 4B2 / 5AE)
             let tokens = upper.split(separator: " ").map(String.init)
             var sourceHeader = defaultHeader
             var payloadHexStr = upper
@@ -80,10 +80,26 @@ public enum ISOTPReassembler {
             } else if upper.hasPrefix("18DAF1"), upper.count > 8, !upper.contains(" ") {
                 sourceHeader = String(upper.prefix(8))
                 payloadHexStr = String(upper.dropFirst(8))
+            } else if !upper.contains(" "),
+                      upper.count >= 5,
+                      upper.count <= 19,
+                      upper.count % 2 == 1,
+                      upper.allSatisfy({ ("0"..."9").contains($0) || ("A"..."F").contains($0) }),
+                      let stdId = UInt16(upper.prefix(3), radix: 16),
+                      stdId <= 0x7FF {
+                // Frame CAN 11-bit ricevuto con ATH1 + ATS0 (senza spazi: 3 char ID + 2*DLC char dati, es. 4B228381E8000000000)
+                sourceHeader = String(upper.prefix(3))
+                payloadHexStr = String(upper.dropFirst(3))
             }
 
             let bytes = parseHexBytes(payloadHexStr)
             guard !bytes.isEmpty else { continue }
+
+            // Se l'header è un ID broadcast CAN 11-bit a 3 cifre non diagnostico (es. 4B2, 5AE, 1F7, 107), restituisce gli 8 byte dati grezzi senza interpretare il primo nibble come PCI ISO-TP o header 29-bit troncato
+            if sourceHeader.count == 3, let stdId = UInt16(sourceHeader, radix: 16), !(0x7E0...0x7EF).contains(stdId) {
+                flatMessages.append(ReassembledISOTPMessage(canSourceHeader: sourceHeader, payload: bytes, isTruncated: false, errorReasonIt: nil))
+                continue
+            }
 
             // Rileva header CAN 29-bit troncato a metà sulla seriale BLE (es. "F1 10 05 62 38 0A 01 56" dove manca "18DA")
             if bytes.count >= 3, bytes[0] == 0xF1, [0x10, 0x18, 0x1A, 0x1E, 0x28, 0x2A, 0x2B, 0x3A, 0x40, 0x58, 0x60, 0x74, 0x80, 0x98, 0x9A, 0xC7, 0xDA].contains(bytes[1]) {
@@ -95,12 +111,6 @@ public enum ISOTPReassembler {
                         errorReasonIt: "Frame CAN parziale (header 29-bit troncato su seriale BLE: \(bytes.prefix(3).map { String(format: "%02X", $0) }.joined(separator: " ")))"
                     )
                 )
-                continue
-            }
-
-            // Se l'header è un ID broadcast CAN 11-bit a 3 cifre non diagnostico (es. 4B2, 5AE, 1F7, 107), restituisce gli 8 byte dati grezzi senza interpretare il primo nibble come PCI ISO-TP
-            if sourceHeader.count == 3, let stdId = UInt16(sourceHeader, radix: 16), !(0x7E0...0x7EF).contains(stdId) {
-                flatMessages.append(ReassembledISOTPMessage(canSourceHeader: sourceHeader, payload: bytes, isTruncated: false, errorReasonIt: nil))
                 continue
             }
 

@@ -804,4 +804,115 @@ final class StelvioDiagCoreTests: XCTestCase {
         XCTAssertTrue(aiMd.contains("0x4B2") && aiMd.contains("2.8 bar") && aiMd.contains("15/03/2026") && aiMd.contains("P244B-00"))
         XCTAssertTrue(aiJson.contains("oilPressureBar") && (aiJson.contains("15\\/03\\/2026") || aiJson.contains("15/03/2026")))
     }
+
+    func test14_PIDAuditFixes_Spaceless11Bit_FuelFull100_LiveCAN11Polling_And_CalcAutoDeps() async throws {
+        let bundle = try CatalogLoader.loadBundledCatalog()
+        let byId = Dictionary(uniqueKeysWithValues: bundle.parameters.map { ($0.id, $0) })
+
+        // 1. Catalogo completo (153 parametri, 147 verificati/SAE)
+        XCTAssertGreaterThanOrEqual(bundle.parameters.count, 153)
+        XCTAssertEqual(byId["cand_eps_steering_angle"]?.verificationLevel, .candidateUnverified)
+        XCTAssertEqual(byId["cand_ecm_dpf_flow_resistance"]?.verificationLevel, .candidateUnverified)
+
+        // 2. Parsing frame CAN 11-bit senza spazi (ATH1 + ATS0) + BUFFER FULL / STOPPED
+        let spaceless4B2 = ISOTPReassembler.parseRawELMResponse("4B228381E8000000000\rSTOPPED>", defaultHeader: "4B2")
+        let valid4B2 = try XCTUnwrap(spaceless4B2.first { $0.canSourceHeader == "4B2" && $0.payload.count == 8 })
+        let dec4B2 = try XCTUnwrap(C1CANBroadcastDecoder.decode04B2(valid4B2.payload))
+        XCTAssertEqual(dec4B2.oilPressureBar, 2.8, accuracy: 0.01)
+        XCTAssertEqual(dec4B2.oilTempC, 82.0, accuracy: 0.01)
+
+        let spaceless5AE = ISOTPReassembler.parseRawELMResponse("5AE00000000000C0000\rBUFFER FULL>", defaultHeader: "5AE")
+        let valid5AE = try XCTUnwrap(spaceless5AE.first { $0.canSourceHeader == "5AE" && $0.payload.count == 8 })
+        let dec5AE = try XCTUnwrap(C1CANBroadcastDecoder.decode05AE(valid5AE.payload))
+        XCTAssertEqual(dec5AE.modeRaw, 3)
+
+        // 3. Fix sentinella 0xFF (255) su serbatoio gasolio pieno al 100% (58 L) e range 222006 (655.34 s)
+        let fuelPct100 = ParameterDecoder.decode(payload: [0x62, 0x10, 0x01, 0xFF], definition: byId["ecm_fuel_tank_pct"]!)
+        guard case .valid(let pctVal, _, _) = fuelPct100 else { return XCTFail("Serbatoio 100% (0xFF) non deve essere scartato come sentinella") }
+        XCTAssertEqual(pctVal, 100.0, accuracy: 0.05)
+
+        let fuelLit58 = ParameterDecoder.decode(payload: [0x62, 0x10, 0x01, 0xFF], definition: byId["ecm_fuel_tank_liters"]!)
+        guard case .valid(let litVal, _, _) = fuelLit58 else { return XCTFail("Serbatoio 58 L (0xFF) non deve essere scartato") }
+        XCTAssertEqual(litVal, 58.0, accuracy: 0.05)
+
+        let obdFuel100 = ParameterDecoder.decode(payload: [0x41, 0x2F, 0xFF], definition: byId["obd_fuel_level_012f"]!)
+        guard case .valid(let obdPct, _, _) = obdFuel100 else { return XCTFail("OBD 012F 100% (0xFF) non deve essere scartato") }
+        XCTAssertEqual(obdPct, 100.0, accuracy: 0.05)
+
+        let overrevMax = ParameterDecoder.decode(payload: [0x62, 0x20, 0x06, 0xFF, 0xFE], definition: byId["ecm_overrev_time_s"]!)
+        guard case .valid(let overrevSec, _, _) = overrevMax else { return XCTFail("222006 raw=65534 (655.34s) deve rientrare in maxValid") }
+        XCTAssertEqual(overrevSec, 655.34, accuracy: 0.01)
+
+        // 4. Nuovi PID danardi78: 0175 (multi-frame), 22193A (signed), 221B0C (UInt32), 221B0D (byte H), 22083C (EPS signed/16)
+        let turbo0175Def = try XCTUnwrap(byId["obd_turbo_temp_0175"])
+        XCTAssertFalse(turbo0175Def.isSingleFrameISOTP)
+        let turbo0175 = ParameterDecoder.decode(payload: [0x41, 0x75, 0x03, 0x00, 0x00, 0x00, 0x00, 0x10, 0x04], definition: turbo0175Def)
+        guard case .valid(let turboTempC, _, _) = turbo0175 else { return XCTFail("0175 byte F,G decode fallita") }
+        XCTAssertEqual(turboTempC, 370.0, accuracy: 0.05)
+
+        let overboost = ParameterDecoder.decode(payload: [0x62, 0x19, 0x3A, 0xFB, 0x50], definition: byId["ecm_overboost_valve"]!)
+        guard case .valid(let obVal, _, _) = overboost else { return XCTFail("22193A signed decode fallita") }
+        XCTAssertEqual(obVal, -12.0, accuracy: 0.01)
+
+        let ssPerm = ParameterDecoder.decode(payload: [0x62, 0x1B, 0x0C, 0x00, 0x01, 0x02, 0x03], definition: byId["ecm_start_stop_perm_off"]!)
+        guard case .valid(let ssPermVal, _, _) = ssPerm else { return XCTFail("221B0C UInt32 decode fallita") }
+        XCTAssertEqual(ssPermVal, 66051.0, accuracy: 0.01)
+
+        let ssTempDef = try XCTUnwrap(byId["ecm_start_stop_temp_off"])
+        XCTAssertFalse(ssTempDef.isSingleFrameISOTP)
+        let ssTemp = ParameterDecoder.decode(payload: [0x62, 0x1B, 0x0D, 0, 0, 0, 0, 0, 0, 0, 0x05], definition: ssTempDef)
+        guard case .valid(let ssTempVal, _, _) = ssTemp else { return XCTFail("221B0D byte H decode fallita") }
+        XCTAssertEqual(ssTempVal, 5.0, accuracy: 0.01)
+
+        let steer = ParameterDecoder.decode(payload: [0x62, 0x08, 0x3C, 0xFF, 0xE0], definition: byId["cand_eps_steering_angle"]!)
+        guard case .valid(let steerDeg, _, _) = steer else { return XCTFail("22083C EPS signed/16 decode fallita") }
+        XCTAssertEqual(steerDeg, -2.0, accuracy: 0.01)
+
+        // 5. Polling live canali CAN11 (0x4B2 deduplicato + 0x5AE) + auto-dipendenze CALC (solo calc_power_cv selezionato)
+        let template = try XCTUnwrap(bundle.replaySessions.first)
+        let replay = ReplayTransport(template: template)
+        _ = try await replay.connect(adapterId: "LIVE-CAN11-TEST")
+        await replay.setFrameIndex(1)
+        let driver = ELM327SessionDriver(transport: replay)
+        _ = try await driver.initializeELM()
+
+        let can11Samples = await driver.pollParameters(
+            [byId["can_oil_pressure_bar"]!, byId["can_oil_temp_c"]!, byId["can_dpf_regen_mode"]!],
+            sessionStart: Date(),
+            cycleIndex: 0,
+            allCatalogParameters: bundle.parameters
+        )
+        XCTAssertEqual(can11Samples.count, 3)
+        XCTAssertEqual(can11Samples.first(where: { $0.parameterId == "can_oil_pressure_bar" })?.value ?? -1, 2.8, accuracy: 0.01)
+        XCTAssertEqual(can11Samples.first(where: { $0.parameterId == "can_oil_temp_c" })?.value ?? -999, 82.0, accuracy: 0.01)
+        XCTAssertEqual(can11Samples.first(where: { $0.parameterId == "can_dpf_regen_mode" })?.value ?? -1, 0.0, accuracy: 0.01)
+        let liveBroadcast = await driver.lastBroadcastSnapshot
+        XCTAssertEqual(liveBroadcast?.oilPressureBar ?? -1, 2.8, accuracy: 0.01)
+
+        // Selezione del solo canale CALC `calc_power_cv` -> deve auto-interrogare TCM 221018 + ECM 221000 e restituire valore valido
+        let calcOnlyTransport = ReplayTransport(template: template)
+        _ = try await calcOnlyTransport.connect(adapterId: "CALC-DEP-TEST")
+        await calcOnlyTransport.setFrameIndex(1)
+        let calcDriver = ELM327SessionDriver(transport: calcOnlyTransport)
+        _ = try await calcDriver.initializeELM()
+        let calcSamples = await calcDriver.pollParameters(
+            [byId["calc_power_cv"]!],
+            sessionStart: Date(),
+            cycleIndex: 0,
+            allCatalogParameters: bundle.parameters
+        )
+        XCTAssertEqual(calcSamples.count, 1)
+        XCTAssertNotNil(calcSamples.first?.value, "calc_power_cv deve calcolarsi risolvendo automaticamente tcm_torque_nm ed ecm_rpm")
+
+        // 6. Pagella salute: pressione olio 0x4B2 bassa a motore acceso -> stato critico
+        let lowOilHealth = VehicleHealthEvaluator.evaluate(
+            latestValues: ["ecm_rpm": 1500.0, "ecm_coolant_temp": 88.0, "ecm_oil_degradation": 75.0, "can_oil_pressure_bar": 0.8, "can_oil_temp_c": 95.0],
+            koeoValues: [:],
+            dtcs: [],
+            ecuStates: []
+        )
+        let oilSub = try XCTUnwrap(lowOilHealth.subsystems.first { $0.id == "health_oil_therm" })
+        XCTAssertEqual(oilSub.status, .critical)
+        XCTAssertTrue(oilSub.measuredSignalsIt.contains("P.Olio 0.8 bar"))
+    }
 }
