@@ -239,28 +239,43 @@ struct LiveTelemetryView: View {
                     .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
 
                     if displayMode == .dashboard {
-                        let gridColumns = [GridItem(.adaptive(minimum: 150), spacing: 10)]
-                        LazyVGrid(columns: gridColumns, spacing: 10) {
-                            ForEach(viewModel.selectedParameters) { p in
-                                NavigationLink {
-                                    ParameterReadingView(viewModel: viewModel, parameter: p)
-                                } label: {
-                                    DashboardGaugeCard(
-                                        parameter: p,
-                                        lastValid: viewModel.lastValidSamples[p.id],
-                                        lastAttempt: viewModel.lastAttemptSamples[p.id],
-                                        health: viewModel.channelHealth[p.id],
-                                        currentRPM: viewModel.lastValidSamples["ecm_rpm"]?.value ?? viewModel.lastValidSamples["obd_rpm_010c"]?.value,
-                                        threshold: viewModel.busTimingSnapshot?.dynamicStaleThresholdSec ?? 3.5,
-                                        isSelected: viewModel.selectedParameterIds.contains(p.id),
-                                        live: viewModel.isPolling && !viewModel.stack.isReplayMode
-                                    )
+                        let params = viewModel.selectedParameters
+                        let rowIndices = Array(stride(from: 0, to: params.count, by: 2))
+                        let isLive = viewModel.isPolling && !viewModel.stack.isReplayMode
+                        let threshold = viewModel.busTimingSnapshot?.dynamicStaleThresholdSec ?? 3.5
+                        let currentRPM = viewModel.lastValidSamples["ecm_rpm"]?.value ?? viewModel.lastValidSamples["obd_rpm_010c"]?.value
+
+                        ForEach(rowIndices, id: \.self) { startIdx in
+                            let endIdx = min(startIdx + 2, params.count)
+                            let rowParams = Array(params[startIdx..<endIdx])
+                            HStack(spacing: 10) {
+                                ForEach(rowParams) { p in
+                                    NavigationLink {
+                                        ParameterReadingView(viewModel: viewModel, parameter: p)
+                                    } label: {
+                                        DashboardGaugeCard(
+                                            parameter: p,
+                                            lastValid: viewModel.lastValidSamples[p.id],
+                                            lastAttempt: viewModel.lastAttemptSamples[p.id],
+                                            health: viewModel.channelHealth[p.id],
+                                            currentRPM: currentRPM,
+                                            threshold: threshold,
+                                            isSelected: viewModel.selectedParameterIds.contains(p.id),
+                                            live: isLive
+                                        )
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .frame(maxWidth: .infinity)
                                 }
-                                .buttonStyle(.plain)
+                                if rowParams.count == 1 {
+                                    Color.clear
+                                        .frame(maxWidth: .infinity, minHeight: 1)
+                                }
                             }
+                            .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                         }
-                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
-                        .listRowBackground(Color.clear)
                     } else {
                         ForEach(viewModel.selectedParameters) { p in
                             NavigationLink {
@@ -351,6 +366,22 @@ private struct MultiChannelChartsSection: View {
     }
 }
 
+private struct ConditionalLiveClock<Content: View>: View {
+    let live: Bool
+    let fallbackDate: Date
+    @ViewBuilder let content: (Date) -> Content
+
+    var body: some View {
+        if live {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                content(context.date)
+            }
+        } else {
+            content(fallbackDate)
+        }
+    }
+}
+
 private struct DashboardGaugeCard: View {
     let parameter: ParameterDefinition
     let lastValid: SamplePoint?
@@ -362,18 +393,20 @@ private struct DashboardGaugeCard: View {
     let live: Bool
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let now = live ? context.date : (lastAttempt?.timestamp ?? lastValid?.timestamp ?? context.date)
+        let fallbackDate = lastAttempt?.timestamp ?? lastValid?.timestamp ?? Date.distantPast
+        ConditionalLiveClock(live: live, fallbackDate: fallbackDate) { now in
             let state = health?.displayState(at: now, staleThresholdSec: threshold, isSelectedForPolling: isSelected)
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 4) {
                     Text(parameter.shortNameIt)
                         .font(.caption.bold())
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                     Spacer(minLength: 2)
                     Text(parameter.serviceHex == "CAN11" ? "0x\(parameter.canRequestHeader)" : parameter.ecu)
                         .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background(Color.secondary.opacity(0.15))
@@ -435,6 +468,7 @@ private struct DashboardGaugeCard: View {
                     .stroke(borderColor(for: state), lineWidth: 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: 12))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
         }
     }
 
@@ -466,13 +500,10 @@ private struct DashboardGaugeCard: View {
         let range = gaugeDisplayRange()
         let span = max(0.0001, range.upperBound - range.lowerBound)
         let frac = min(1.0, max(0.0, (val - range.lowerBound) / span))
-        return GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.secondary.opacity(0.18))
-                Capsule().fill(tone).frame(width: max(4, geo.size.width * frac))
-            }
-        }
-        .frame(height: 5)
+        return ProgressView(value: frac, total: 1.0)
+            .progressViewStyle(.linear)
+            .tint(tone)
+            .accessibilityHidden(true)
     }
 
     private func gaugeDisplayRange() -> ClosedRange<Double> {
@@ -602,8 +633,8 @@ private struct MetricRow: View {
 
     @ViewBuilder
     private var reading: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let now = live ? context.date : (lastAttempt?.timestamp ?? lastValid?.timestamp ?? context.date)
+        let fallbackDate = lastAttempt?.timestamp ?? lastValid?.timestamp ?? Date.distantPast
+        ConditionalLiveClock(live: live, fallbackDate: fallbackDate) { now in
             if let h = health {
                 let disp = h.displayState(at: now, staleThresholdSec: threshold, isSelectedForPolling: isSelected)
                 VStack(alignment: .trailing, spacing: 2) {
